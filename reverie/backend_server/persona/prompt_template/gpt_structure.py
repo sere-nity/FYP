@@ -12,7 +12,7 @@ import os
 from openai import OpenAI
 from utils import *
 
-_CHAT_MODEL = "gpt-4o-mini"
+_CHAT_MODEL = "gpt-4.1-mini"
 _INSTRUCT_MODEL = "gpt-3.5-turbo-instruct"  # legacy completions endpoint — supports stop sequences
 _EMBEDDING_MODEL = "text-embedding-ada-002"
 
@@ -264,6 +264,7 @@ def GPT_request(prompt, gpt_parameter):
     a str of GPT-3's response. 
   """
   temp_sleep()
+  import re as _re
   for attempt in range(6):
     try:
       # Use the legacy completions endpoint so stop sequences are honoured.
@@ -284,10 +285,26 @@ def GPT_request(prompt, gpt_parameter):
     except Exception as e:
       err_msg = str(getattr(e, "message", str(e)))
       print(f"GPT_request error (attempt {attempt+1}/6): {type(e).__name__}: {err_msg}")
+      # Context overflow — retrying won't help; fall back to chat model immediately.
+      if "maximum context length" in err_msg or (hasattr(e, "status_code") and getattr(e, "status_code", 0) == 400):
+        try:
+          print(f"GPT_request: context overflow, falling back to {_CHAT_MODEL}")
+          chat_response = _completion_client.chat.completions.create(
+              model=_CHAT_MODEL,
+              messages=[{"role": "user", "content": prompt}],
+              max_tokens=gpt_parameter["max_tokens"],
+              temperature=gpt_parameter["temperature"],
+          )
+          _record_usage("GPT_request_chat_fallback",
+                        chat_response.usage.prompt_tokens,
+                        chat_response.usage.completion_tokens)
+          return chat_response.choices[0].message.content
+        except Exception as fe:
+          print(f"GPT_request: chat fallback also failed: {fe}")
+          return ""
       if attempt < 5:
         # Parse retry-after from error message if present (e.g. "try again in 711ms")
         wait = 2.0
-        import re as _re
         m = _re.search(r'try again in (\d+)ms', err_msg)
         if m:
           wait = int(m.group(1)) / 1000.0 + 0.1
