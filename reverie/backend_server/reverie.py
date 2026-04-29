@@ -437,8 +437,19 @@ class ReverieServer:
           curr_move_file = f"{sim_folder}/movement/{self.step}.json"
           # Ensure the movement directory exists
           os.makedirs(os.path.dirname(curr_move_file), exist_ok=True)
-          with open(curr_move_file, "w") as outfile: 
+          with open(curr_move_file, "w") as outfile:
             outfile.write(json.dumps(movements, indent=2))
+
+          # Write environment file for next step ourselves so the loop is not
+          # gated on the frontend POSTing /process_environment/.
+          next_env = {pname: {"maze": self.maze.maze_name,
+                              "x": data["movement"][0],
+                              "y": data["movement"][1]}
+                      for pname, data in movements["persona"].items()}
+          next_env_file = f"{sim_folder}/environment/{self.step + 1}.json"
+          os.makedirs(os.path.dirname(next_env_file), exist_ok=True)
+          with open(next_env_file, "w") as outfile:
+            outfile.write(json.dumps(next_env, indent=2))
 
           # After this cycle, the world takes one step forward, and the
           # current time moves by <sec_per_step> amount.
@@ -451,6 +462,7 @@ class ReverieServer:
           if self.step % 100 == 0:
             save_token_log(f"{fs_storage}/{self.sim_code}/token_log.json")
 
+      # TODO - but what if we don't sleep ? will that speed things up
       # Sleep so we don't burn our machines.
       time.sleep(self.server_sleep)
 
