@@ -1,0 +1,20 @@
+emotion_update_v1.txt
+
+!<INPUT 0>!: agent name
+!<INPUT 1>!: iss
+!<INPUT 2>!: incident description
+
+<commentblockmarker>###</commentblockmarker>
+Here is a brief description of !<INPUT 0>!.
+!<INPUT 1>!
+
+The following just happened to !<INPUT 0>!:
+!<INPUT 2>!
+
+Given !<INPUT 0>!'s personality and current emotional state shown above, reconsider !<INPUT 0>!'s emotion intensities after this incident. Rate each on a scale of 0 to 10 (0 meaning not at all, 10 meaning very much): sadness, joy, fear, disgust, anger, surprise.
+
+Also, choose ONE word from this list that best represents !<INPUT 0>!'s current emotional state:
+Joy, Distress, Resentment, Pity, Hope, Fear, Satisfaction, Relief, Disappointment, Pride, Admiration, Shame, Reproach, Liking, Disliking, Gratitude, Anger, Gratification, Remorse, Love, Hate.
+
+Output ONLY a JSON object, no other text. Format:
+{"sadness": <int>, "joy": <int>, "fear": <int>, "disgust": <int>, "anger": <int>, "surprise": <int>, "word": "<one of the 21 words>"}

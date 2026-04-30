@@ -15,6 +15,7 @@ from global_methods import *
 from persona.prompt_template.run_gpt_prompt import *
 from persona.cognitive_modules.retrieve import *
 from persona.cognitive_modules.converse import *
+from persona.cognitive_modules.cognition import run_cognition_update
 
 ##############################################################################
 # CHAPTER 2: Generate
@@ -971,7 +972,17 @@ def plan(persona, maze, personas, new_day, retrieved):
     _long_term_planning(persona, new_day)
 
   # PART 2: If the current action has expired, we want to create a new plan.
-  if persona.scratch.act_check_finished(): 
+  if persona.scratch.act_check_finished():
+    # Phase 3 (V2 cognition port): appraise the just-completed incident before
+    # picking a new action. For chats, use the full transcript; otherwise the
+    # action description. persona.scratch.chat is still populated here — it is
+    # cleared later in the chat-state cleanup block below.
+    if persona.scratch.chatting_with and persona.scratch.chat:
+      incident = "".join(f"{row[0]}: {row[1]}\n" for row in persona.scratch.chat)
+    else:
+      incident = persona.scratch.act_description
+    run_cognition_update(persona, incident)
+
     _determine_action(persona, maze)
 
   # PART 3: If you perceived an event that needs to be responded to (saw 

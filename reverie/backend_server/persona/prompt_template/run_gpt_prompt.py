@@ -2779,7 +2779,101 @@ def run_gpt_prompt_memo_on_convo(persona, all_utt, test_input=None, verbose=Fals
 
 
 
-def run_gpt_generate_safety_score(persona, comment, test_input=None, verbose=False): 
+def run_gpt_prompt_emotion_update(persona, incident, test_input=None, verbose=False):
+  """Phase 3 (V2 cognition port): re-score 6-dim emotion + emotion_types after incident."""
+  def create_prompt_input(persona, incident, test_input=None):
+    prompt_input = [persona.scratch.name,
+                    persona.scratch.get_str_iss(),
+                    incident]
+    return prompt_input
+
+  def __chat_func_clean_up(gpt_response, prompt=""):
+    parsed = gpt_response if isinstance(gpt_response, dict) else extract_first_json_dict(gpt_response)
+    required = ["sadness", "joy", "fear", "disgust", "anger", "surprise", "word"]
+    for k in required:
+      if k not in parsed:
+        raise ValueError(f"missing key {k}")
+    return {
+      "emotion": {
+        "sadness": int(parsed["sadness"]),
+        "joy": int(parsed["joy"]),
+        "fear": int(parsed["fear"]),
+        "disgust": int(parsed["disgust"]),
+        "anger": int(parsed["anger"]),
+        "surprise": int(parsed["surprise"]),
+      },
+      "emotion_types": str(parsed["word"]),
+    }
+
+  def __chat_func_validate(gpt_response, prompt=""):
+    try:
+      __chat_func_clean_up(gpt_response, prompt)
+      return True
+    except:
+      return False
+
+  def get_fail_safe():
+    return None
+
+  gpt_param = {"engine": "text-davinci-002", "max_tokens": 200,
+               "temperature": 0, "top_p": 1, "stream": False,
+               "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
+  prompt_template = "persona/prompt_template/v3_ChatGPT/emotion_update_v1.txt"
+  prompt_input = create_prompt_input(persona, incident)
+  prompt = generate_prompt(prompt_input, prompt_template)
+  fail_safe = get_fail_safe()
+  output = ChatGPT_safe_generate_response_OLD(prompt, 3, fail_safe,
+                                              __chat_func_validate, __chat_func_clean_up, False)
+  if output != False:
+    return output, [output, prompt, gpt_param, prompt_input, fail_safe]
+
+
+def run_gpt_prompt_attitude_update(persona, incident, test_input=None, verbose=False):
+  """Phase 3 (V2 cognition port): extract a topic from incident and score attitude 0-10."""
+  def create_prompt_input(persona, incident, test_input=None):
+    if persona.scratch.attitudes:
+      attitudes_str = persona.scratch._format_attitudes()
+    else:
+      attitudes_str = "(none yet)"
+    prompt_input = [persona.scratch.name,
+                    persona.scratch.get_str_iss(),
+                    incident,
+                    attitudes_str]
+    return prompt_input
+
+  def __chat_func_clean_up(gpt_response, prompt=""):
+    parsed = gpt_response if isinstance(gpt_response, dict) else extract_first_json_dict(gpt_response)
+    if "topic" not in parsed or "attitude" not in parsed:
+      raise ValueError("missing topic or attitude")
+    return {
+      "topic": str(parsed["topic"]).strip(),
+      "attitude": int(parsed["attitude"]),
+    }
+
+  def __chat_func_validate(gpt_response, prompt=""):
+    try:
+      __chat_func_clean_up(gpt_response, prompt)
+      return True
+    except:
+      return False
+
+  def get_fail_safe():
+    return None
+
+  gpt_param = {"engine": "text-davinci-002", "max_tokens": 100,
+               "temperature": 0, "top_p": 1, "stream": False,
+               "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
+  prompt_template = "persona/prompt_template/v3_ChatGPT/attitude_update_v1.txt"
+  prompt_input = create_prompt_input(persona, incident)
+  prompt = generate_prompt(prompt_input, prompt_template)
+  fail_safe = get_fail_safe()
+  output = ChatGPT_safe_generate_response_OLD(prompt, 3, fail_safe,
+                                              __chat_func_validate, __chat_func_clean_up, False)
+  if output != False:
+    return output, [output, prompt, gpt_param, prompt_input, fail_safe]
+
+
+def run_gpt_generate_safety_score(persona, comment, test_input=None, verbose=False):
   def create_prompt_input(comment, test_input=None):
     prompt_input = [comment]
     return prompt_input
