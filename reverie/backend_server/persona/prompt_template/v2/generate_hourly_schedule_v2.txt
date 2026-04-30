@@ -9,10 +9,11 @@ Variables:
 !<INPUT 5>! -- prompt_ending
 
 <commentblockmarker>###</commentblockmarker>
-Hourly schedule format: 
+Hourly schedule format:
 !<INPUT 0>!
 ===
 !<INPUT 1>!
+When choosing this hour's activity, weigh three factors (Theory of Planned Behavior): the Attitudes shown above (your stored preferences toward topics, 0=oppose 10=support), the Subjective Norms expected of someone in your role, and your Perceived Control over each option.
 !<INPUT 2>!
 !<INPUT 3>!!<INPUT 4>!
 !<INPUT 5>!
