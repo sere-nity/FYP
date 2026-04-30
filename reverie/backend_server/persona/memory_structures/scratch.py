@@ -174,6 +174,14 @@ class Scratch:
     # Populated lazily — empty until topics emerge.
     self.attitudes = {}
 
+    # NEEDS (V2 port — Phase 2: per-tick decay, no LLM)
+    # Satisfaction levels in [0.0, 1.0]. 1.0 = fully satisfied.
+    # Decay rates ported from V2 NeedsBlock (alpha per hour ÷ 6 for 10-min tick).
+    self.hunger_satisfaction = 1.0   # alpha_H = 0.15/hr → 0.025/tick
+    self.energy_satisfaction = 1.0   # alpha_D = 0.08/hr → 0.0133/tick
+    self.safety_satisfaction = 1.0   # alpha_P = 0.05/hr → 0.0083/tick
+    self.social_satisfaction = 1.0   # alpha_C = 0.10/hr → 0.0167/tick
+
     if check_if_file_exists(f_saved):
       # If we have a bootstrap file, load that here. 
       scratch_load = json.load(open(f_saved))
@@ -255,6 +263,12 @@ class Scratch:
       self.emotion_types = scratch_load.get("emotion_types", self.emotion_types)
       self.attitudes = scratch_load.get("attitudes", self.attitudes)
 
+      # NEEDS (V2 port — Phase 2)
+      self.hunger_satisfaction = scratch_load.get("hunger_satisfaction", self.hunger_satisfaction)
+      self.energy_satisfaction = scratch_load.get("energy_satisfaction", self.energy_satisfaction)
+      self.safety_satisfaction = scratch_load.get("safety_satisfaction", self.safety_satisfaction)
+      self.social_satisfaction = scratch_load.get("social_satisfaction", self.social_satisfaction)
+
 
   def save(self, out_json):
     """
@@ -332,6 +346,12 @@ class Scratch:
     scratch["emotion"] = self.emotion
     scratch["emotion_types"] = self.emotion_types
     scratch["attitudes"] = self.attitudes
+
+    # NEEDS (V2 port — Phase 2)
+    scratch["hunger_satisfaction"] = self.hunger_satisfaction
+    scratch["energy_satisfaction"] = self.energy_satisfaction
+    scratch["safety_satisfaction"] = self.safety_satisfaction
+    scratch["social_satisfaction"] = self.social_satisfaction
 
     with open(out_json, "w") as outfile:
       json.dump(scratch, outfile, indent=2)
@@ -453,6 +473,12 @@ class Scratch:
   def _format_attitudes(self):
     return ", ".join(f"{k}: {v}" for k, v in self.attitudes.items())
 
+  def decay_needs(self):
+    # V2 NeedsBlock alpha rates per hour, divided by 6 for a 10-minute tick.
+    self.hunger_satisfaction = max(0.0, self.hunger_satisfaction - 0.0250)
+    self.energy_satisfaction = max(0.0, self.energy_satisfaction - 0.0133)
+    self.safety_satisfaction = max(0.0, self.safety_satisfaction - 0.0083)
+    self.social_satisfaction = max(0.0, self.social_satisfaction - 0.0167)
 
   def get_str_name(self): 
     return self.name
