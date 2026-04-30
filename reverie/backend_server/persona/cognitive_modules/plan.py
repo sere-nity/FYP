@@ -98,6 +98,7 @@ def generate_hourly_schedule(persona, wake_up_hour):
               "08:00 PM", "09:00 PM", "10:00 PM", "11:00 PM"]
   n_m1_activity = []
   diversity_repeat_count = 3
+  # TODO - what is this diversity repeat count ? 
   for i in range(diversity_repeat_count): 
     n_m1_activity_set = set(n_m1_activity)
     if len(n_m1_activity_set) < 5: 
@@ -443,8 +444,14 @@ def revise_identity(persona):
 
   currently_prompt = f"{p_name}'s status from {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}:\n"
   currently_prompt += f"{persona.scratch.currently}\n\n"
-  currently_prompt += f"{p_name}'s thoughts at the end of {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}:\n" 
+  currently_prompt += f"{p_name}'s thoughts at the end of {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}:\n"
   currently_prompt += (plan_note + thought_note).replace('\n', '') + "\n\n"
+  # COGNITION (V2 port — Phase 1)
+  currently_prompt += f"{p_name}'s current emotion intensities (0-10): {persona.scratch._format_emotion()}\n"
+  currently_prompt += f"{p_name}'s current emotional state: {persona.scratch.emotion_types}\n"
+  if persona.scratch.attitudes:
+    currently_prompt += f"{p_name}'s current attitudes (0=oppose, 10=support): {persona.scratch._format_attitudes()}\n"
+  currently_prompt += "\n"
   currently_prompt += f"It is now {persona.scratch.curr_time.strftime('%A %B %d')}. Given the above, write {p_name}'s status for {persona.scratch.curr_time.strftime('%A %B %d')} that reflects {p_name}'s thoughts at the end of {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}. Write this in third-person talking about {p_name}."
   currently_prompt += f"If there is any scheduling information, be as specific as possible (include date, time, and location if stated in the statement).\n\n"
   currently_prompt += "Follow this format below:\nStatus: <new status>"
