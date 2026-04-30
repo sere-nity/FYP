@@ -152,13 +152,29 @@ class Scratch:
     # scratch.planned_path.
     self.act_path_set = False
     # <planned_path> is a list of x y coordinate tuples (tiles) that describe
-    # the path the persona is to take to execute the <curr_action>. 
-    # The list does not include the persona's current tile, and includes the 
-    # destination tile. 
+    # the path the persona is to take to execute the <curr_action>.
+    # The list does not include the persona's current tile, and includes the
+    # destination tile.
     # e.g., [(50, 10), (49, 10), (48, 10), ...]
     self.planned_path = []
 
-    if check_if_file_exists(f_saved): 
+    # COGNITION (V2 port — Phase 1: passive observation only)
+    # 6-dim emotion intensities, 0-10 scale, default neutral baseline.
+    # Updated per-incident in Phase 3 (post-action / post-chat).
+    self.emotion = {
+      "sadness": 5, "joy": 5, "fear": 5,
+      "disgust": 5, "anger": 5, "surprise": 5,
+    }
+    # OCC qualitative tag — single word picked from 21-word vocabulary.
+    # Vocabulary: Joy, Distress, Resentment, Pity, Hope, Fear, Satisfaction,
+    # Relief, Disappointment, Pride, Admiration, Shame, Reproach, Liking,
+    # Disliking, Gratitude, Anger, Gratification, Remorse, Love, Hate.
+    self.emotion_types = "Relief"
+    # Topic-keyed attitude map. 0 = oppose, 10 = support.
+    # Populated lazily — empty until topics emerge.
+    self.attitudes = {}
+
+    if check_if_file_exists(f_saved):
       # If we have a bootstrap file, load that here. 
       scratch_load = json.load(open(f_saved))
 
@@ -233,6 +249,12 @@ class Scratch:
       self.act_path_set = scratch_load["act_path_set"]
       self.planned_path = scratch_load["planned_path"]
 
+      # COGNITION (V2 port — Phase 1)
+      # Use .get() so older baseline saves without these keys still load.
+      self.emotion = scratch_load.get("emotion", self.emotion)
+      self.emotion_types = scratch_load.get("emotion_types", self.emotion_types)
+      self.attitudes = scratch_load.get("attitudes", self.attitudes)
+
 
   def save(self, out_json):
     """
@@ -306,8 +328,13 @@ class Scratch:
     scratch["act_path_set"] = self.act_path_set
     scratch["planned_path"] = self.planned_path
 
+    # COGNITION (V2 port — Phase 1)
+    scratch["emotion"] = self.emotion
+    scratch["emotion_types"] = self.emotion_types
+    scratch["attitudes"] = self.attitudes
+
     with open(out_json, "w") as outfile:
-      json.dump(scratch, outfile, indent=2) 
+      json.dump(scratch, outfile, indent=2)
 
 
   def get_f_daily_schedule_index(self, advance=0):
@@ -340,9 +367,11 @@ class Scratch:
     for task, duration in self.f_daily_schedule_hourly_org: 
       x += duration
 
+    
     # We then calculate the current index based on that. 
     curr_index = 0
     elapsed = 0
+    # TODO - this seems really inefficient, maybe we can use a datastructure with direct indexing
     for task, duration in self.f_daily_schedule: 
       elapsed += duration
       if elapsed > today_min_elapsed: 
@@ -411,7 +440,18 @@ class Scratch:
     commonset += f"Lifestyle: {self.lifestyle}\n"
     commonset += f"Daily plan requirement: {self.daily_plan_req}\n"
     commonset += f"Current Date: {self.curr_time.strftime('%A %B %d')}\n"
+    # COGNITION (V2 port — Phase 1)
+    commonset += f"Current emotion intensities (0-10): {self._format_emotion()}\n"
+    commonset += f"Current emotional state: {self.emotion_types}\n"
+    if self.attitudes:
+      commonset += f"Current attitudes (0=oppose, 10=support): {self._format_attitudes()}\n"
     return commonset
+
+  def _format_emotion(self):
+    return ", ".join(f"{k}: {v}" for k, v in self.emotion.items())
+
+  def _format_attitudes(self):
+    return ", ".join(f"{k}: {v}" for k, v in self.attitudes.items())
 
 
   def get_str_name(self): 
