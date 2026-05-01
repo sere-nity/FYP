@@ -324,7 +324,7 @@ def generate_decide_to_react(init_persona, target_persona, retrieved):
   return result[0] if result is not None else False
 
 
-def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start_hour, end_hour): 
+def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start_hour, end_hour, is_need_react=False):
   # Step 1: Setting up the core variables for the function. 
   # <p> is the persona whose schedule we are editing right now. 
   p = persona
@@ -390,7 +390,14 @@ def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start
   x = truncated_act_dur[-1][0].split("(")[0].strip() + " (on the way to " + truncated_act_dur[-1][0].split("(")[-1][:-1] + ")"
   truncated_act_dur[-1][0] = x 
 
-  if "(" in truncated_act_dur[-1][0]: 
+  # Phase 4 (V2 needs port): for chat/wait reactions, V1 wraps the inserted
+  # action as a sub-action of the prior parent (e.g., "serving customers
+  # (chatting with X)") — sensible because the chat happens within the
+  # current activity. For need-react, the inserted action is a TOP-LEVEL
+  # interruption, not a sub-action of the prior activity. Skip the wrap so
+  # the schedule shows e.g. "getting food to eat (...)" as its own entry,
+  # not "sleeping (getting food to eat)".
+  if not is_need_react and "(" in truncated_act_dur[-1][0]:
     inserted_act = truncated_act_dur[-1][0].split("(")[0].strip() + " (" + inserted_act + ")"
 
   # To do inserted_act_dur+1 below is an important decision but I'm not sure
@@ -822,7 +829,8 @@ def _create_react(persona, inserted_act, inserted_act_dur,
                   act_address, act_event, chatting_with, chat, chatting_with_buffer,
                   chatting_end_time,
                   act_pronunciatio, act_obj_description, act_obj_pronunciatio,
-                  act_obj_event, act_start_time=None, end_hour_override=None):
+                  act_obj_event, act_start_time=None, end_hour_override=None,
+                  is_need_react=False):
   p = persona
 
   min_sum = 0
@@ -860,8 +868,9 @@ def _create_react(persona, inserted_act, inserted_act_dur,
     dur_sum += dur
     count += 1
 
-  ret = generate_new_decomp_schedule(p, inserted_act, inserted_act_dur, 
-                                       start_hour, end_hour)
+  ret = generate_new_decomp_schedule(p, inserted_act, inserted_act_dur,
+                                       start_hour, end_hour,
+                                       is_need_react=is_need_react)
   p.scratch.f_daily_schedule[start_index:end_index] = ret
   p.scratch.add_new_action(act_address,
                            inserted_act_dur,
@@ -1008,10 +1017,14 @@ def _need_react(persona, maze):
   curr_hour = persona.scratch.curr_time.hour
   end_hour_override = min(curr_hour + 4, 24)
 
+  # is_need_react=True signals to generate_new_decomp_schedule to skip V1's
+  # parent-wrapping logic so the inserted need-action stays at top-level
+  # rather than being nested as a sub-action of the prior activity.
   _create_react(persona, inserted_act, inserted_act_dur,
                 new_address, act_event, None, None, None, None,
                 act_pron, act_obj_desp, act_obj_pron, act_obj_event,
-                end_hour_override=end_hour_override)
+                end_hour_override=end_hour_override,
+                is_need_react=True)
 
 
 def plan(persona, maze, personas, new_day, retrieved):
