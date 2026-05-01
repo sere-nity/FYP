@@ -2873,6 +2873,63 @@ def run_gpt_prompt_attitude_update(persona, incident, test_input=None, verbose=F
     return output, [output, prompt, gpt_param, prompt_input, fail_safe]
 
 
+def run_gpt_prompt_needs_update(persona, incident, test_input=None, verbose=False):
+  """Phase 4 (V2 needs port): re-evaluate need satisfaction levels after action completion.
+  Mirrors V2's evaluate_and_adjust_needs — LLM decides which needs were restored by what
+  the agent just did, regardless of whether the action was need-triggered."""
+  VALID_KEYS = {"hunger_satisfaction", "energy_satisfaction",
+                "safety_satisfaction", "social_satisfaction"}
+
+  def create_prompt_input(persona, incident, test_input=None):
+    current_need = persona.scratch.act_serves_need or "whatever"
+    sat_str = (f"hunger_satisfaction: {round(persona.scratch.hunger_satisfaction, 3)}, "
+               f"energy_satisfaction: {round(persona.scratch.energy_satisfaction, 3)}, "
+               f"safety_satisfaction: {round(persona.scratch.safety_satisfaction, 3)}, "
+               f"social_satisfaction: {round(persona.scratch.social_satisfaction, 3)}")
+    prompt_input = [persona.scratch.name,
+                    persona.scratch.get_str_iss(),
+                    incident,
+                    current_need,
+                    sat_str]
+    return prompt_input
+
+  def __chat_func_clean_up(gpt_response, prompt=""):
+    parsed = gpt_response if isinstance(gpt_response, dict) else extract_first_json_dict(gpt_response)
+    cleaned = {}
+    for k, v in parsed.items():
+      if k in VALID_KEYS:
+        try:
+          val = float(v)
+        except (TypeError, ValueError):
+          continue
+        cleaned[k] = max(0.0, min(1.0, val))
+    if not cleaned:
+      raise ValueError("no valid need keys in response")
+    return cleaned
+
+  def __chat_func_validate(gpt_response, prompt=""):
+    try:
+      __chat_func_clean_up(gpt_response, prompt)
+      return True
+    except:
+      return False
+
+  def get_fail_safe():
+    return None
+
+  gpt_param = {"engine": "text-davinci-002", "max_tokens": 150,
+               "temperature": 0, "top_p": 1, "stream": False,
+               "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
+  prompt_template = "persona/prompt_template/v3_ChatGPT/needs_update_v1.txt"
+  prompt_input = create_prompt_input(persona, incident)
+  prompt = generate_prompt(prompt_input, prompt_template)
+  fail_safe = get_fail_safe()
+  output = ChatGPT_safe_generate_response_OLD(prompt, 3, fail_safe,
+                                              __chat_func_validate, __chat_func_clean_up, False)
+  if output != False:
+    return output, [output, prompt, gpt_param, prompt_input, fail_safe]
+
+
 def run_gpt_generate_safety_score(persona, comment, test_input=None, verbose=False):
   def create_prompt_input(comment, test_input=None):
     prompt_input = [comment]

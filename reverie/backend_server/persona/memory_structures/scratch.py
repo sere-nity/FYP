@@ -182,6 +182,21 @@ class Scratch:
     self.safety_satisfaction = 1.0   # alpha_P = 0.05/hr → 0.0083/tick
     self.social_satisfaction = 1.0   # alpha_C = 0.10/hr → 0.0167/tick
 
+    # NEED PRIORITY (V2 port — Phase 4: Maslow-style cascade)
+    # Thresholds at which each need fires. Below threshold = need active.
+    # Ported from cityagent/blocks/needs_block.py:164-169.
+    self.T_H = 0.2  # hunger threshold
+    self.T_D = 0.2  # energy threshold
+    self.T_P = 0.2  # safety threshold
+    self.T_C = 0.3  # social threshold
+    # Set by check_need_priority() when a higher-priority need fires while an
+    # action is in progress; act_check_finished() short-circuits on this so the
+    # planner picks a need-driven action next tick.
+    self.pending_need = None
+    # When a need-driven action is dispatched, this holds the need it serves
+    # so satisfaction can be restored on completion.
+    self.act_serves_need = None
+
     if check_if_file_exists(f_saved):
       # If we have a bootstrap file, load that here. 
       scratch_load = json.load(open(f_saved))
@@ -269,6 +284,10 @@ class Scratch:
       self.safety_satisfaction = scratch_load.get("safety_satisfaction", self.safety_satisfaction)
       self.social_satisfaction = scratch_load.get("social_satisfaction", self.social_satisfaction)
 
+      # NEED PRIORITY (V2 port — Phase 4)
+      self.pending_need = scratch_load.get("pending_need", None)
+      self.act_serves_need = scratch_load.get("act_serves_need", None)
+
 
   def save(self, out_json):
     """
@@ -352,6 +371,10 @@ class Scratch:
     scratch["energy_satisfaction"] = self.energy_satisfaction
     scratch["safety_satisfaction"] = self.safety_satisfaction
     scratch["social_satisfaction"] = self.social_satisfaction
+
+    # NEED PRIORITY (V2 port — Phase 4)
+    scratch["pending_need"] = self.pending_need
+    scratch["act_serves_need"] = self.act_serves_need
 
     with open(out_json, "w") as outfile:
       json.dump(scratch, outfile, indent=2)
@@ -474,11 +497,52 @@ class Scratch:
     return ", ".join(f"{k}: {v}" for k, v in self.attitudes.items())
 
   def decay_needs(self):
-    # V2 NeedsBlock alpha rates per hour, divided by 6 for a 10-minute tick.
-    self.hunger_satisfaction = max(0.0, self.hunger_satisfaction - 0.0250)
-    self.energy_satisfaction = max(0.0, self.energy_satisfaction - 0.0133)
-    self.safety_satisfaction = max(0.0, self.safety_satisfaction - 0.0083)
-    self.social_satisfaction = max(0.0, self.social_satisfaction - 0.0167)
+    # V2 alpha rates are per-hour; each V1 tick = 10 sim-seconds = 10/3600 hr.
+    self.hunger_satisfaction = max(0.0, self.hunger_satisfaction - 0.000417)
+    self.energy_satisfaction = max(0.0, self.energy_satisfaction - 0.000222)
+    self.safety_satisfaction = max(0.0, self.safety_satisfaction - 0.000139)
+    self.social_satisfaction = max(0.0, self.social_satisfaction - 0.000278)
+
+
+  def check_need_priority(self):
+    """V2 port (Phase 4): Maslow-style need priority cascade.
+
+    Mirrors cityagent/blocks/needs_block.py:determine_current_need.
+    Priority order: hungry > tired > safe > social > whatever.
+
+    - With NO active action (act_address empty): adopt whichever need is
+      below its threshold, in priority order.
+    - With an active action: only flag interruption if a STRICTLY HIGHER
+      priority need has crossed its threshold. Sets self.pending_need so
+      act_check_finished() returns True next, letting the planner pick a
+      need-driven action.
+    """
+    PRIORITY = ["hungry", "tired", "safe", "social", "whatever"]
+
+    if self.hunger_satisfaction <= self.T_H:
+      new_need = "hungry"
+    elif self.energy_satisfaction <= self.T_D:
+      new_need = "tired"
+    elif self.safety_satisfaction <= self.T_P:
+      new_need = "safe"
+    elif self.social_satisfaction <= self.T_C:
+      new_need = "social"
+    else:
+      new_need = "whatever"
+
+    if not self.act_address:
+      # No current action; flag pending_need so the planner picks a
+      # need-driven action when it next runs.
+      self.pending_need = new_need if new_need != "whatever" else None
+      return
+
+    # Active action: only interrupt for STRICTLY higher-priority needs.
+    # The "current need" baseline is whatever the active action is serving
+    # (or "whatever" for a routine scheduled action).
+    active_need = self.act_serves_need or "whatever"
+    if PRIORITY.index(new_need) < PRIORITY.index(active_need):
+      self.pending_need = new_need
+    # Otherwise leave pending_need alone.
 
   def get_str_name(self): 
     return self.name
@@ -607,10 +671,15 @@ class Scratch:
       Boolean [True]: Action has finished.
       Boolean [False]: Action has not finished and is still ongoing.
     """
-    if not self.act_address: 
+    if not self.act_address:
       return True
-      
-    if self.chatting_with: 
+
+    # Phase 4 (V2 port): higher-priority need has flagged this action for
+    # interruption; force completion so the planner switches actions next.
+    if self.pending_need:
+      return True
+
+    if self.chatting_with:
       end_time = self.chatting_end_time
     else: 
       x = self.act_start_time

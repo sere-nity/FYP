@@ -1,0 +1,32 @@
+needs_update_v1.txt
+
+!<INPUT 0>!: agent name
+!<INPUT 1>!: iss (personality, current emotional state, etc.)
+!<INPUT 2>!: action/incident just completed
+!<INPUT 3>!: need being served ("hungry", "tired", "safe", "social", or "whatever")
+!<INPUT 4>!: current satisfaction levels
+
+<commentblockmarker>###</commentblockmarker>
+Here is a brief description of !<INPUT 0>!.
+!<INPUT 1>!
+
+!<INPUT 0>! just completed the following action:
+!<INPUT 2>!
+
+This action was primarily serving the need: !<INPUT 3>!
+
+Current need satisfaction levels (0=fully unsatisfied, 1=fully satisfied):
+!<INPUT 4>!
+
+Based on the action completed, estimate the new satisfaction level(s). Values must stay in [0, 1].
+
+- If need is "hungry": eating/getting food raises hunger_satisfaction.
+- If need is "tired": sleeping/resting raises energy_satisfaction.
+- If need is "safe": being home or in a safe place raises safety_satisfaction.
+- If need is "social": conversation or social interaction raises social_satisfaction.
+- If need is "whatever": the action was routine — assess which needs (if any) were passively restored (e.g. sleeping restores energy; having a chat restores social; being at home restores safety). Return only the keys that changed.
+
+Output ONLY a valid JSON object with the affected need key(s), no other text. Examples:
+{"hunger_satisfaction": 0.95}
+{"energy_satisfaction": 0.88}
+{"energy_satisfaction": 0.80, "safety_satisfaction": 0.75}
