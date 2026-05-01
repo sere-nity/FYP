@@ -28,5 +28,7 @@ IMPORTANT: if the unexpected event satisfies a physiological need, REMOVE all ot
 - If the unexpected event involves socializing → remove ALL chat/social-time entries within the window.
 For non-need events (chats, waits, etc.), keep the schedule structure intact and just shift around the inserted event.
 
+When you replace entries, each entry has the format "<parent activity> (<sub-action>)". The parent activity (before the parentheses) MUST coherently describe what the sub-action is doing. If the original parent (e.g., "taking a lunch break") no longer fits the new sub-action (e.g., "responding to customer inquiries"), update the parent to something coherent (e.g., "serving customers at the cafe counter") rather than keeping a stale label. Avoid tautological entries like "taking a break (taking a break)".
+
 The revised schedule:
 !<INPUT 11>!
