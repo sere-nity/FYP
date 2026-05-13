@@ -17,7 +17,7 @@ import os
 
 STORAGE = os.path.join(
     os.path.dirname(__file__),
-    "../generative_agents/environment/frontend_server/storage"
+    "../environment/frontend_server/storage"
 )
 
 
