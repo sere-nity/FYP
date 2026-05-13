@@ -14,8 +14,7 @@ Hourly schedule format:
 !<INPUT 0>!
 ===
 !<INPUT 1>!
-
-!<INPUT 6>!
 !<INPUT 2>!
 !<INPUT 3>!!<INPUT 4>!
+!<INPUT 6>!
 !<INPUT 5>!

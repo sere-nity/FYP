@@ -150,9 +150,31 @@ def format_others_intentions_for_planning(persona):
   if not lines:
     return ""
 
-  return ("Recent observations of others and their inferred intentions "
-          "(use as ambient context for planning; do NOT copy these phrases "
-          "verbatim into schedule entries):\n" + "\n".join(lines))
+  return ("Recently observed activities of others nearby, and what they "
+          "are likely about to do next:\n" + "\n".join(lines) +
+          "\nIf any of these suggest coordination opportunities or conflicts "
+          "with the daily plan above, factor that into this hour's activity.")
+
+
+def format_target_prediction_for_decision(persona, target_name):
+  """Render the perceiver's latest prediction (or corrected belief) about a
+  specific target as a single short line, suitable for inclusion in
+  decide_to_talk / decide_to_react / generate_convo prompts.
+
+  Returns empty string if no prediction exists for this target yet —
+  callers should include the empty string verbatim so the prompt slot
+  renders cleanly with no stray content.
+  """
+  entries = persona.scratch.intention_history.get(target_name, [])
+  if not entries:
+    return ""
+  latest = entries[-1]
+  inference = latest.get("corrected_belief") or latest.get("predicted")
+  if not inference:
+    return ""
+  return (f"From {persona.scratch.name}'s recent observations of "
+          f"{target_name}, they expect {target_name} to be about to: "
+          f"{inference}.")
 
 
 def _current_step_int(persona):

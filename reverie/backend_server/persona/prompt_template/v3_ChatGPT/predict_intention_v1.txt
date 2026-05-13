@@ -25,6 +25,7 @@ From !<INPUT 0>!'s perspective, predict in a single short phrase (5-15 words) wh
 - Account for the prediction-observation history: if previous predictions about !<INPUT 2>! were repeatedly wrong in a particular direction, adjust accordingly.
 - Be specific enough to be falsifiable (e.g., "heading to the cafe to start their morning shift" rather than "doing something").
 - Be a prediction, not a description of what is currently observed. The current action is shown above; the prediction is about what !<INPUT 2>! will do NEXT (in the next few minutes to an hour).
+- Phrase the prediction as an action !<INPUT 2>! is about to take. Do NOT mention !<INPUT 2>! by name in the phrase (their identity is recorded separately). If !<INPUT 0>! is part of the predicted activity, refer to !<INPUT 0>! as "me" or "us" rather than by name.
 
 Output ONLY a JSON object, no other text. Format:
 {"predicted_intention": "<short phrase, 5-15 words>"}

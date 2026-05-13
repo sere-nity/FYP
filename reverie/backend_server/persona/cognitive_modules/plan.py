@@ -15,6 +15,10 @@ from global_methods import *
 from persona.prompt_template.run_gpt_prompt import *
 from persona.cognitive_modules.retrieve import *
 from persona.cognitive_modules.converse import *
+from persona.cognitive_modules.intention import (
+    format_others_intentions_for_planning,
+    format_target_prediction_for_decision,
+)
 
 ##############################################################################
 # CHAPTER 2: Generate
@@ -91,24 +95,32 @@ def generate_hourly_schedule(persona, wake_up_hour):
   """
   if debug: print ("GNS FUNCTION: <generate_hourly_schedule>")
 
-  hour_str = ["00:00 AM", "01:00 AM", "02:00 AM", "03:00 AM", "04:00 AM", 
-              "05:00 AM", "06:00 AM", "07:00 AM", "08:00 AM", "09:00 AM", 
-              "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM", 
+  hour_str = ["00:00 AM", "01:00 AM", "02:00 AM", "03:00 AM", "04:00 AM",
+              "05:00 AM", "06:00 AM", "07:00 AM", "08:00 AM", "09:00 AM",
+              "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM",
               "03:00 PM", "04:00 PM", "05:00 PM", "06:00 PM", "07:00 PM",
               "08:00 PM", "09:00 PM", "10:00 PM", "11:00 PM"]
+
+  # V3 PORT (Chunk 2): compute ambient intention context once per planning
+  # call. The string is the same for every hour we generate, so we don't
+  # need to recompute it inside the loop. Empty when persona has no stored
+  # predictions about anyone yet.
+  others_intentions_str = format_others_intentions_for_planning(persona)
+
   n_m1_activity = []
   diversity_repeat_count = 3
-  for i in range(diversity_repeat_count): 
+  for i in range(diversity_repeat_count):
     n_m1_activity_set = set(n_m1_activity)
-    if len(n_m1_activity_set) < 5: 
+    if len(n_m1_activity_set) < 5:
       n_m1_activity = []
-      for count, curr_hour_str in enumerate(hour_str): 
-        if wake_up_hour > 0: 
+      for count, curr_hour_str in enumerate(hour_str):
+        if wake_up_hour > 0:
           n_m1_activity += ["sleeping"]
           wake_up_hour -= 1
-        else: 
+        else:
           result = run_gpt_prompt_generate_hourly_schedule(
-                          persona, curr_hour_str, n_m1_activity, hour_str)
+                          persona, curr_hour_str, n_m1_activity, hour_str,
+                          others_intentions_str=others_intentions_str)
           n_m1_activity += [result[0] if result is not None else "sleeping"]
   
   # Step 1. Compressing the hourly schedule to the following format: 
@@ -309,7 +321,10 @@ def generate_convo_summary(persona, convo):
 
 
 def generate_decide_to_talk(init_persona, target_persona, retrieved):
-  result = run_gpt_prompt_decide_to_talk(init_persona, target_persona, retrieved)
+  # V3 PORT (Chunk 3): inject perceiver's predicted intention for target.
+  pred_str = format_target_prediction_for_decision(init_persona, target_persona.scratch.name)
+  result = run_gpt_prompt_decide_to_talk(init_persona, target_persona, retrieved,
+                                         predicted_target_intention_str=pred_str)
   if debug: print ("GNS FUNCTION: <generate_decide_to_talk>")
   if result is None:
     return False
@@ -318,7 +333,10 @@ def generate_decide_to_talk(init_persona, target_persona, retrieved):
 
 def generate_decide_to_react(init_persona, target_persona, retrieved):
   if debug: print ("GNS FUNCTION: <generate_decide_to_react>")
-  result = run_gpt_prompt_decide_to_react(init_persona, target_persona, retrieved)
+  # V3 PORT (Chunk 3): inject perceiver's predicted intention for target.
+  pred_str = format_target_prediction_for_decision(init_persona, target_persona.scratch.name)
+  result = run_gpt_prompt_decide_to_react(init_persona, target_persona, retrieved,
+                                          predicted_target_intention_str=pred_str)
   return result[0] if result is not None else False
 
 
@@ -401,13 +419,20 @@ def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start
                    + datetime.timedelta(hours=end_hour))
 
   if debug: print ("GNS FUNCTION: <generate_new_decomp_schedule>")
-  return run_gpt_prompt_new_decomp_schedule(persona, 
-                                            main_act_dur, 
-                                            truncated_act_dur, 
+
+  # V3 PORT (Chunk 2): inject latest intention predictions about other agents
+  # so the post-event schedule rewrite considers the persona's updated model
+  # of others, not just the conversation/wait that just ended.
+  others_intentions_str = format_others_intentions_for_planning(persona)
+
+  return run_gpt_prompt_new_decomp_schedule(persona,
+                                            main_act_dur,
+                                            truncated_act_dur,
                                             start_time_hour,
                                             end_time_hour,
                                             inserted_act,
-                                            inserted_act_dur)[0]
+                                            inserted_act_dur,
+                                            others_intentions_str=others_intentions_str)[0]
 
 
 ##############################################################################
@@ -808,8 +833,17 @@ def _should_react(persona, retrieved, personas):
 
     if lets_talk(persona, target_persona, retrieved):
       return f"chat with {curr_event.subject}"
-    react_mode = lets_react(persona, target_persona, retrieved)
-    return react_mode
+    # V3 architecture: wait/continue pathway removed. The V1 reactive
+    # decision (lets_react / decide_to_react) was de facto unreachable
+    # under V1's token-budget quirk (max_tokens=20 in the reactive prompt
+    # truncated reasoning before "Answer: Option N" could appear, so the
+    # strict parser always fell through to fail_safe "3" — no reaction).
+    # V3 replaces that dead pathway with a single intention-aware chat
+    # gate above (decide_to_talk now sees predicted target intention),
+    # which is the load-bearing reactive decision under the prediction
+    # mechanism. The wait pathway never produced behaviour in V1 or V2
+    # baselines, so removing it preserves variant comparability.
+    return False
   return False
 
 

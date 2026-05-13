@@ -158,37 +158,39 @@ def run_gpt_prompt_daily_plan(persona,
   return output, [output, prompt, gpt_param, prompt_input, fail_safe]
 
 
-def run_gpt_prompt_generate_hourly_schedule(persona, 
+def run_gpt_prompt_generate_hourly_schedule(persona,
                                             curr_hour_str,
-                                            p_f_ds_hourly_org, 
+                                            p_f_ds_hourly_org,
                                             hour_str,
                                             intermission2=None,
-                                            test_input=None, 
-                                            verbose=False): 
-  def create_prompt_input(persona, 
-                          curr_hour_str, 
+                                            test_input=None,
+                                            verbose=False,
+                                            others_intentions_str=""):
+  def create_prompt_input(persona,
+                          curr_hour_str,
                           p_f_ds_hourly_org,
                           hour_str,
                           intermission2=None,
-                          test_input=None): 
+                          test_input=None,
+                          others_intentions_str=""):
     if test_input: return test_input
     schedule_format = ""
-    for i in hour_str: 
+    for i in hour_str:
       schedule_format += f"[{persona.scratch.get_str_curr_date_str()} -- {i}]"
       schedule_format += f" Activity: [Fill in]\n"
     schedule_format = schedule_format[:-1]
 
     intermission_str = f"Here the originally intended hourly breakdown of"
     intermission_str += f" {persona.scratch.get_str_firstname()}'s schedule today: "
-    for count, i in enumerate(persona.scratch.daily_req): 
+    for count, i in enumerate(persona.scratch.daily_req):
       intermission_str += f"{str(count+1)}) {i}, "
     intermission_str = intermission_str[:-2]
 
     prior_schedule = ""
-    if p_f_ds_hourly_org: 
+    if p_f_ds_hourly_org:
       prior_schedule = "\n"
-      for count, i in enumerate(p_f_ds_hourly_org): 
-        prior_schedule += f"[(ID:{get_random_alphanumeric()})" 
+      for count, i in enumerate(p_f_ds_hourly_org):
+        prior_schedule += f"[(ID:{get_random_alphanumeric()})"
         prior_schedule += f" {persona.scratch.get_str_curr_date_str()} --"
         prior_schedule += f" {hour_str[count]}] Activity:"
         prior_schedule += f" {persona.scratch.get_str_firstname()}"
@@ -199,7 +201,7 @@ def run_gpt_prompt_generate_hourly_schedule(persona,
     prompt_ending += f" -- {curr_hour_str}] Activity:"
     prompt_ending += f" {persona.scratch.get_str_firstname()} is"
 
-    if intermission2: 
+    if intermission2:
       intermission2 = f"\n{intermission2}"
 
     prompt_input = []
@@ -208,11 +210,14 @@ def run_gpt_prompt_generate_hourly_schedule(persona,
 
     prompt_input += [prior_schedule + "\n"]
     prompt_input += [intermission_str]
-    if intermission2: 
+    if intermission2:
       prompt_input += [intermission2]
-    else: 
+    else:
       prompt_input += [""]
     prompt_input += [prompt_ending]
+    # V3 PORT (Chunk 2): predicted intentions of recently-observed agents.
+    # May be empty — the v3 template renders an empty INPUT 6 cleanly.
+    prompt_input += [others_intentions_str]
 
     return prompt_input
 
@@ -265,16 +270,17 @@ def run_gpt_prompt_generate_hourly_schedule(persona,
   # # ChatGPT Plugin ===========================================================
 
 
-  gpt_param = {"engine": "text-davinci-003", "max_tokens": 50, 
+  gpt_param = {"engine": "text-davinci-003", "max_tokens": 50,
                "temperature": 0.5, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": ["\n"]}
-  prompt_template = "persona/prompt_template/v2/generate_hourly_schedule_v2.txt"
-  prompt_input = create_prompt_input(persona, 
-                                     curr_hour_str, 
+  prompt_template = "persona/prompt_template/v3_ChatGPT/generate_hourly_schedule_v3.txt"
+  prompt_input = create_prompt_input(persona,
+                                     curr_hour_str,
                                      p_f_ds_hourly_org,
-                                     hour_str, 
+                                     hour_str,
                                      intermission2,
-                                     test_input)
+                                     test_input,
+                                     others_intentions_str)
   prompt = generate_prompt(prompt_input, prompt_template)
   fail_safe = get_fail_safe()
   
@@ -1110,23 +1116,25 @@ def run_gpt_prompt_act_obj_event_triple(act_game_object, act_obj_desc, persona, 
 
 
 
-def run_gpt_prompt_new_decomp_schedule(persona, 
-                                       main_act_dur, 
-                                       truncated_act_dur, 
+def run_gpt_prompt_new_decomp_schedule(persona,
+                                       main_act_dur,
+                                       truncated_act_dur,
                                        start_time_hour,
-                                       end_time_hour, 
+                                       end_time_hour,
                                        inserted_act,
                                        inserted_act_dur,
-                                       test_input=None, 
-                                       verbose=False): 
-  def create_prompt_input(persona, 
-                           main_act_dur, 
-                           truncated_act_dur, 
+                                       test_input=None,
+                                       verbose=False,
+                                       others_intentions_str=""):
+  def create_prompt_input(persona,
+                           main_act_dur,
+                           truncated_act_dur,
                            start_time_hour,
-                           end_time_hour, 
+                           end_time_hour,
                            inserted_act,
                            inserted_act_dur,
-                           test_input=None): 
+                           test_input=None,
+                           others_intentions_str=""):
     persona_name = persona.name
     start_hour_str = start_time_hour.strftime("%H:%M %p")
     end_hour_str = end_time_hour.strftime("%H:%M %p")
@@ -1148,7 +1156,7 @@ def run_gpt_prompt_new_decomp_schedule(persona,
 
     new_plan_init += (for_time + datetime.timedelta(minutes=int(i[1]))).strftime("%H:%M") + " ~"
 
-    prompt_input = [persona_name, 
+    prompt_input = [persona_name,
                     start_hour_str,
                     end_hour_str,
                     original_plan,
@@ -1159,7 +1167,10 @@ def run_gpt_prompt_new_decomp_schedule(persona,
                     start_hour_str,
                     end_hour_str,
                     end_hour_str,
-                    new_plan_init]
+                    new_plan_init,
+                    # V3 PORT (Chunk 2): predicted intentions of recently-observed agents.
+                    # Empty when persona has no current predictions.
+                    others_intentions_str]
     return prompt_input
   
   def __func_clean_up(gpt_response, prompt=""):
@@ -1229,18 +1240,19 @@ def run_gpt_prompt_new_decomp_schedule(persona,
 
     return ret
 
-  gpt_param = {"engine": "text-davinci-003", "max_tokens": 1000, 
+  gpt_param = {"engine": "text-davinci-003", "max_tokens": 1000,
                "temperature": 0, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
-  prompt_template = "persona/prompt_template/v2/new_decomp_schedule_v1.txt"
-  prompt_input = create_prompt_input(persona, 
-                                     main_act_dur, 
-                                     truncated_act_dur, 
+  prompt_template = "persona/prompt_template/v3_ChatGPT/new_decomp_schedule_v1.txt"
+  prompt_input = create_prompt_input(persona,
+                                     main_act_dur,
+                                     truncated_act_dur,
                                      start_time_hour,
-                                     end_time_hour, 
+                                     end_time_hour,
                                      inserted_act,
                                      inserted_act_dur,
-                                     test_input)
+                                     test_input,
+                                     others_intentions_str)
   prompt = generate_prompt(prompt_input, prompt_template)
   fail_safe = get_fail_safe(main_act_dur, truncated_act_dur)
   output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
@@ -1264,10 +1276,10 @@ def run_gpt_prompt_new_decomp_schedule(persona,
 
 
 
-def run_gpt_prompt_decide_to_talk(persona, target_persona, retrieved,test_input=None, 
-                                       verbose=False): 
-  def create_prompt_input(init_persona, target_persona, retrieved, 
-                          test_input=None): 
+def run_gpt_prompt_decide_to_talk(persona, target_persona, retrieved,test_input=None,
+                                       verbose=False, predicted_target_intention_str=""):
+  def create_prompt_input(init_persona, target_persona, retrieved,
+                          test_input=None, predicted_target_intention_str=""):
     last_chat = init_persona.a_mem.get_last_chat(target_persona.name)
     last_chatted_time = ""
     last_chat_about = ""
@@ -1324,31 +1336,44 @@ def run_gpt_prompt_decide_to_talk(persona, target_persona, retrieved,test_input=
     prompt_input += [target_p_desc]
     prompt_input += [init_persona.name]
     prompt_input += [target_persona.name]
+    # V3 PORT (Chunk 3): predicted target intention (may be empty).
+    prompt_input += [predicted_target_intention_str]
     return prompt_input
-  
-  def __func_validate(gpt_response, prompt=""): 
-    try: 
-      if gpt_response.split("Answer in yes or no:")[-1].strip().lower() in ["yes", "no"]: 
-        return True
-      return False     
-    except:
-      return False 
 
   def __func_clean_up(gpt_response, prompt=""):
-    return gpt_response.split("Answer in yes or no:")[-1].strip().lower()
+    # V3 architecture: flexible parsing. V3's prompt carries an added
+    # predicted-target-intention input that pushes the model toward more
+    # elaborate reasoning, which the V1 literal "Answer in yes or no:"
+    # parser would discard, falling back to fail_safe "yes" and silently
+    # over-triggering chat initiation.
+    strict = gpt_response.split("Answer in yes or no:")[-1].strip().lower()
+    if strict in ["yes", "no"]:
+      return strict
+    import re
+    m = re.search(r"\b(yes|no)\b", gpt_response, flags=re.IGNORECASE)
+    if m:
+      return m.group(1).lower()
+    return "yes"
 
-  def get_fail_safe(): 
+  def __func_validate(gpt_response, prompt=""):
+    return __func_clean_up(gpt_response, prompt) in ["yes", "no"]
+
+  def get_fail_safe():
     fs = "yes"
     return fs
 
 
 
-  gpt_param = {"engine": "text-davinci-003", "max_tokens": 20, 
+  # V3 architecture: max_tokens 20 → 150 to budget reasoning capacity for
+  # the added predicted-intention input. V1's 20-token cap truncated before
+  # the "Answer in yes or no:" line could appear.
+  gpt_param = {"engine": "text-davinci-003", "max_tokens": 150,
                "temperature": 0, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
-  prompt_template = "persona/prompt_template/v2/decide_to_talk_v2.txt"
+  prompt_template = "persona/prompt_template/v3_ChatGPT/decide_to_talk_v3.txt"
   prompt_input = create_prompt_input(persona, target_persona, retrieved,
-                                     test_input)
+                                     test_input,
+                                     predicted_target_intention_str)
   prompt = generate_prompt(prompt_input, prompt_template)
 
   fail_safe = get_fail_safe()
@@ -1364,10 +1389,10 @@ def run_gpt_prompt_decide_to_talk(persona, target_persona, retrieved,test_input=
 
 
 
-def run_gpt_prompt_decide_to_react(persona, target_persona, retrieved,test_input=None, 
-                                       verbose=False): 
-  def create_prompt_input(init_persona, target_persona, retrieved, 
-                          test_input=None): 
+def run_gpt_prompt_decide_to_react(persona, target_persona, retrieved,test_input=None,
+                                       verbose=False, predicted_target_intention_str=""):
+  def create_prompt_input(init_persona, target_persona, retrieved,
+                          test_input=None, predicted_target_intention_str=""):
 
     
 
@@ -1423,30 +1448,33 @@ def run_gpt_prompt_decide_to_react(persona, target_persona, retrieved,test_input
     prompt_input += [target_act_desc]
 
     prompt_input += [init_act_desc]
+    # V3 PORT (Chunk 3): predicted target intention (may be empty).
+    prompt_input += [predicted_target_intention_str]
     return prompt_input
   
-  def __func_validate(gpt_response, prompt=""): 
-    try: 
-      if gpt_response.split("Answer: Option")[-1].strip().lower() in ["3", "2", "1"]: 
+  def __func_validate(gpt_response, prompt=""):
+    try:
+      if gpt_response.split("Answer: Option")[-1].strip().lower() in ["3", "2", "1"]:
         return True
-      return False     
+      return False
     except:
-      return False 
+      return False
 
   def __func_clean_up(gpt_response, prompt=""):
-    return gpt_response.split("Answer: Option")[-1].strip().lower() 
+    return gpt_response.split("Answer: Option")[-1].strip().lower()
 
-  def get_fail_safe(): 
+  def get_fail_safe():
     fs = "3"
     return fs
 
 
-  gpt_param = {"engine": "text-davinci-003", "max_tokens": 20, 
+  gpt_param = {"engine": "text-davinci-003", "max_tokens": 20,
                "temperature": 0, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
-  prompt_template = "persona/prompt_template/v2/decide_to_react_v1.txt"
+  prompt_template = "persona/prompt_template/v3_ChatGPT/decide_to_react_v3.txt"
   prompt_input = create_prompt_input(persona, target_persona, retrieved,
-                                     test_input)
+                                     test_input,
+                                     predicted_target_intention_str)
   prompt = generate_prompt(prompt_input, prompt_template)
 
   fail_safe = get_fail_safe()
