@@ -121,6 +121,40 @@ def predict_target_intention(persona, target_persona):
   return predicted
 
 
+def format_others_intentions_for_planning(persona):
+  """Render the latest predicted intention (or corrected belief, if present)
+  for each agent the persona has recently observed, as a compact block
+  suitable for inclusion in planning prompts (hourly schedule, etc.).
+
+  Returns an empty string when the persona has no stored predictions —
+  callers should check and either pass the empty string through or omit
+  the section from the prompt.
+  """
+  history = persona.scratch.intention_history
+  if not history:
+    return ""
+
+  lines = []
+  for agent_name, entries in history.items():
+    if not entries:
+      continue
+    latest = entries[-1]
+    # Prefer corrected_belief (Chunk 5) over the raw prediction — it's the
+    # more up-to-date model of the target. Until belief correction is wired
+    # in (currently), we'll always fall back to the predicted phrase.
+    inference = latest.get("corrected_belief") or latest.get("predicted")
+    if not inference:
+      continue
+    lines.append(f"- {agent_name}: {inference}")
+
+  if not lines:
+    return ""
+
+  return ("Recent observations of others and their inferred intentions "
+          "(use as ambient context for planning; do NOT copy these phrases "
+          "verbatim into schedule entries):\n" + "\n".join(lines))
+
+
 def _current_step_int(persona):
   """V1's curr_time is a datetime, not an integer step. Compute a stable
   integer ordering by converting to seconds-since-Feb-13-2023-00:00 (the

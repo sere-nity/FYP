@@ -806,20 +806,6 @@ def _should_react(persona, retrieved, personas):
     # this is a persona event.
     target_persona = personas[curr_event.subject]
 
-    # V3 PORT (Chunk 1): predict the target's next intention from this
-    # persona's perspective, before the talk/react decision LLMs run. The
-    # prediction is written to scratch.intention_history; later chunks
-    # will surface it into decide_to_talk / decide_to_react / generate_convo
-    # / generate_hourly_schedule as ambient context. Chunk 1 only
-    # populates the history — downstream prompts are not yet reading it,
-    # so this chunk is observable purely as a side-effect on scratch state.
-    try:
-      from persona.cognitive_modules.intention import predict_target_intention
-      predict_target_intention(persona, target_persona)
-    except Exception as exc:
-      print(f"[V3 predict_target_intention error] {persona.scratch.name} -> "
-            f"{target_persona.scratch.name}: {exc}", flush=True)
-
     if lets_talk(persona, target_persona, retrieved):
       return f"chat with {curr_event.subject}"
     react_mode = lets_react(persona, target_persona, retrieved)
@@ -952,6 +938,51 @@ def _wait_react(persona, reaction_mode):
     act_pronunciatio, act_obj_description, act_obj_pronunciatio, act_obj_event)
 
 
+def _update_intention_predictions(persona, retrieved, personas):
+  """V3 PORT: for each unique persona-subject event in the retrieved dict,
+  predict what that target agent is intending to do next. Writes results
+  to persona.scratch.intention_history.
+
+  Calls predict_target_intention once per UNIQUE target per tick (dedup'd
+  by name). Decoupled from _should_react so predictions update even when
+  the persona is chatting/waiting and even when no reaction is contemplated.
+
+  Trade-off vs focal-only: more LLM calls per tick (typically 1-3 when
+  multiple agents are in vision), but intention_history populates faster
+  for downstream planning prompts that benefit from broad coverage.
+  Empirically tunable — if smoke-test reveals this is over-firing,
+  switch to focal-only by reading focused_event from _choose_retrieved.
+  """
+  try:
+    from persona.cognitive_modules.intention import predict_target_intention
+  except Exception as exc:
+    print(f"[V3 import error] intention module: {exc}", flush=True)
+    return
+
+  seen_targets = set()
+  for event_desc, event_dict in retrieved.items():
+    curr_event = event_dict.get("curr_event")
+    if curr_event is None:
+      continue
+    subject = curr_event.subject
+    if not subject or ":" in subject:
+      continue  # object event, not a persona
+    if subject in seen_targets:
+      continue
+    if subject not in personas:
+      continue
+    if subject == persona.scratch.name:
+      continue
+
+    target_persona = personas[subject]
+    try:
+      predict_target_intention(persona, target_persona)
+      seen_targets.add(subject)
+    except Exception as exc:
+      print(f"[V3 predict_target_intention error] {persona.scratch.name} -> "
+            f"{subject}: {exc}", flush=True)
+
+
 def plan(persona, maze, personas, new_day, retrieved): 
   """
   Main cognitive function of the chain. It takes the retrieved memory and 
@@ -982,17 +1013,26 @@ def plan(persona, maze, personas, new_day, retrieved):
   if persona.scratch.act_check_finished(): 
     _determine_action(persona, maze)
 
-  # PART 3: If you perceived an event that needs to be responded to (saw 
-  # another persona), and retrieved relevant information. 
-  # Step 1: Retrieved may have multiple events represented in it. The first 
-  #         job here is to determine which of the events we want to focus 
-  #         on for the persona. 
-  #         <focused_event> takes the form of a dictionary like this: 
-  #         dictionary {["curr_event"] = <ConceptNode>, 
-  #                     ["events"] = [<ConceptNode>, ...], 
+  # PART 3: If you perceived an event that needs to be responded to (saw
+  # another persona), and retrieved relevant information.
+  # Step 1: Retrieved may have multiple events represented in it. The first
+  #         job here is to determine which of the events we want to focus
+  #         on for the persona.
+  #         <focused_event> takes the form of a dictionary like this:
+  #         dictionary {["curr_event"] = <ConceptNode>,
+  #                     ["events"] = [<ConceptNode>, ...],
   #                     ["thoughts"] = [<ConceptNode>, ...]}
+  # V3 PORT (Chunk 1, refactored): predict intentions for every UNIQUE
+  # persona in the retrieved set, deduped by name. Decoupled from
+  # _should_react's filters (chatting/waiting/etc) so observations refresh
+  # predictions independently of whether the persona considers reacting.
+  # Smoke-test will measure prediction-call rate and intention_history
+  # coverage; if over-firing, switch to focal-only.
+  if retrieved.keys():
+    _update_intention_predictions(persona, retrieved, personas)
+
   focused_event = False
-  if retrieved.keys(): 
+  if retrieved.keys():
     focused_event = _choose_retrieved(persona, retrieved)
   
   # Step 2: Once we choose an event, we need to determine whether the
