@@ -2951,3 +2951,51 @@ def run_gpt_generate_iterative_chat_utt(maze, init_persona, target_persona, retr
 
 
 
+
+
+def run_gpt_prompt_predict_intention(persona, target_name, target_current_act,
+                                     retrieved_str, history_str,
+                                     test_input=None, verbose=False):
+  """V3 port — predict what target agent is intending to do next, from
+  persona's perspective. Returns a short string (5-15 words)."""
+
+  def create_prompt_input(persona, target_name, target_current_act,
+                          retrieved_str, history_str, test_input=None):
+    return [persona.scratch.name,
+            persona.scratch.get_str_iss(),
+            target_name,
+            target_current_act,
+            retrieved_str,
+            history_str]
+
+  def __chat_func_clean_up(gpt_response, prompt=""):
+    parsed = gpt_response if isinstance(gpt_response, dict) else extract_first_json_dict(gpt_response)
+    if "predicted_intention" not in parsed:
+      raise ValueError("missing predicted_intention key")
+    return str(parsed["predicted_intention"]).strip()
+
+  def __chat_func_validate(gpt_response, prompt=""):
+    try:
+      result = __chat_func_clean_up(gpt_response, prompt)
+      if not result or len(result) > 300:
+        return False
+      return True
+    except:
+      return False
+
+  def get_fail_safe():
+    return None
+
+  gpt_param = {"engine": "text-davinci-002", "max_tokens": 80,
+               "temperature": 0.4, "top_p": 1, "stream": False,
+               "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
+  prompt_template = "persona/prompt_template/v3_ChatGPT/predict_intention_v1.txt"
+  prompt_input = create_prompt_input(persona, target_name, target_current_act,
+                                     retrieved_str, history_str)
+  prompt = generate_prompt(prompt_input, prompt_template)
+  fail_safe = get_fail_safe()
+  output = ChatGPT_safe_generate_response_OLD(prompt, 3, fail_safe,
+                                              __chat_func_validate,
+                                              __chat_func_clean_up, False)
+  if output != False:
+    return output, [output, prompt, gpt_param, prompt_input, fail_safe]

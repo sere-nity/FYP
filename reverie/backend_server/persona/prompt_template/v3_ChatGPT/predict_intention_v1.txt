@@ -1,0 +1,30 @@
+predict_intention_v1.txt
+
+!<INPUT 0>!: perceiving agent name
+!<INPUT 1>!: perceiving agent's identity stable set (ISS)
+!<INPUT 2>!: target agent name (the one being observed)
+!<INPUT 3>!: target's currently-observed action description
+!<INPUT 4>!: retrieved memories about the target (events / thoughts / chats)
+!<INPUT 5>!: recent prediction-observation history for this target (up to last 5 cycles; empty if first encounter)
+
+<commentblockmarker>###</commentblockmarker>
+Here is a brief description of !<INPUT 0>!.
+!<INPUT 1>!
+
+!<INPUT 0>! has just observed !<INPUT 2>!, who is currently:
+!<INPUT 3>!
+
+!<INPUT 0>!'s relevant memories about !<INPUT 2>!:
+!<INPUT 4>!
+
+!<INPUT 0>!'s recent predictions and observations of !<INPUT 2>!:
+!<INPUT 5>!
+
+From !<INPUT 0>!'s perspective, predict in a single short phrase (5-15 words) what !<INPUT 2>! is most likely intending or about to do next. The prediction should:
+- Reflect what !<INPUT 0>! would plausibly believe given their personality, their relationship to !<INPUT 2>!, and the memories shown above.
+- Account for the prediction-observation history: if previous predictions about !<INPUT 2>! were repeatedly wrong in a particular direction, adjust accordingly.
+- Be specific enough to be falsifiable (e.g., "heading to the cafe to start their morning shift" rather than "doing something").
+- Be a prediction, not a description of what is currently observed. The current action is shown above; the prediction is about what !<INPUT 2>! will do NEXT (in the next few minutes to an hour).
+
+Output ONLY a JSON object, no other text. Format:
+{"predicted_intention": "<short phrase, 5-15 words>"}

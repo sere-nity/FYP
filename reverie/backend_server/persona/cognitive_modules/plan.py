@@ -796,18 +796,33 @@ def _should_react(persona, retrieved, personas):
   if "<waiting>" in persona.scratch.act_address: 
     return False
 
-  # Recall that retrieved takes the following form: 
-  # dictionary {["curr_event"] = <ConceptNode>, 
-  #             ["events"] = [<ConceptNode>, ...], 
+  # Recall that retrieved takes the following form:
+  # dictionary {["curr_event"] = <ConceptNode>,
+  #             ["events"] = [<ConceptNode>, ...],
   #             ["thoughts"] = [<ConceptNode>, ...]}
   curr_event = retrieved["curr_event"]
 
-  if ":" not in curr_event.subject: 
-    # this is a persona event. 
-    if lets_talk(persona, personas[curr_event.subject], retrieved):
+  if ":" not in curr_event.subject:
+    # this is a persona event.
+    target_persona = personas[curr_event.subject]
+
+    # V3 PORT (Chunk 1): predict the target's next intention from this
+    # persona's perspective, before the talk/react decision LLMs run. The
+    # prediction is written to scratch.intention_history; later chunks
+    # will surface it into decide_to_talk / decide_to_react / generate_convo
+    # / generate_hourly_schedule as ambient context. Chunk 1 only
+    # populates the history — downstream prompts are not yet reading it,
+    # so this chunk is observable purely as a side-effect on scratch state.
+    try:
+      from persona.cognitive_modules.intention import predict_target_intention
+      predict_target_intention(persona, target_persona)
+    except Exception as exc:
+      print(f"[V3 predict_target_intention error] {persona.scratch.name} -> "
+            f"{target_persona.scratch.name}: {exc}", flush=True)
+
+    if lets_talk(persona, target_persona, retrieved):
       return f"chat with {curr_event.subject}"
-    react_mode = lets_react(persona, personas[curr_event.subject], 
-                            retrieved)
+    react_mode = lets_react(persona, target_persona, retrieved)
     return react_mode
   return False
 

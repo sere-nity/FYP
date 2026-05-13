@@ -158,7 +158,23 @@ class Scratch:
     # e.g., [(50, 10), (49, 10), (48, 10), ...]
     self.planned_path = []
 
-    if check_if_file_exists(f_saved): 
+    # PREDICTIVE COUPLING (V3 port).
+    # intention_history holds prediction-observation-correction cycles per
+    # perceived agent. Each entry in the list for a given agent is one
+    # closed (or still-open) prediction cycle. Schema:
+    #   {agent_name: [
+    #     {"step": int, "predicted": str,
+    #      "observed_at_step": int|None, "observed_act": str|None,
+    #      "corrected_belief": str|None, "corrected_at_step": int|None},
+    #     ...
+    #   ]}
+    # Trimmed to last 5 per agent when surfaced into prompts; full history
+    # retained in storage for evaluation metrics.
+    self.intention_history = {}
+    # Aggregate counter for the belief-correction evaluation metric.
+    self.belief_correction_count = 0
+
+    if check_if_file_exists(f_saved):
       # If we have a bootstrap file, load that here. 
       scratch_load = json.load(open(f_saved))
 
@@ -233,6 +249,11 @@ class Scratch:
       self.act_path_set = scratch_load["act_path_set"]
       self.planned_path = scratch_load["planned_path"]
 
+      # PREDICTIVE COUPLING (V3 port).
+      # Use .get() so older V1 baseline saves without these keys still load.
+      self.intention_history = scratch_load.get("intention_history", {})
+      self.belief_correction_count = scratch_load.get("belief_correction_count", 0)
+
 
   def save(self, out_json):
     """
@@ -306,8 +327,12 @@ class Scratch:
     scratch["act_path_set"] = self.act_path_set
     scratch["planned_path"] = self.planned_path
 
+    # PREDICTIVE COUPLING (V3 port).
+    scratch["intention_history"] = self.intention_history
+    scratch["belief_correction_count"] = self.belief_correction_count
+
     with open(out_json, "w") as outfile:
-      json.dump(scratch, outfile, indent=2) 
+      json.dump(scratch, outfile, indent=2)
 
 
   def get_f_daily_schedule_index(self, advance=0):
