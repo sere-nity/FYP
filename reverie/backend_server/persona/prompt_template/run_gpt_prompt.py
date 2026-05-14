@@ -2703,29 +2703,34 @@ def run_gpt_prompt_generate_whisper_inner_thought(persona, whisper, test_input=N
 
 
 
-def run_gpt_prompt_planning_thought_on_convo(persona, all_utt, test_input=None, verbose=False): 
-  def create_prompt_input(persona, all_utt, test_input=None): 
-    prompt_input = [all_utt, persona.scratch.name, persona.scratch.name, persona.scratch.name]
+def run_gpt_prompt_planning_thought_on_convo(persona, all_utt, test_input=None, verbose=False,
+                                             partner_prediction_str=""):
+  def create_prompt_input(persona, all_utt, test_input=None, partner_prediction_str=""):
+    prompt_input = [all_utt, persona.scratch.name, persona.scratch.name, persona.scratch.name,
+                    partner_prediction_str]
     return prompt_input
-  
+
   def __func_clean_up(gpt_response, prompt=""):
     return gpt_response.split('"')[0].strip()
 
-  def __func_validate(gpt_response, prompt=""): 
-    try: 
+  def __func_validate(gpt_response, prompt=""):
+    try:
       __func_clean_up(gpt_response, prompt)
       return True
     except:
-      return False 
+      return False
 
-  def get_fail_safe(): 
+  def get_fail_safe():
     return "..."
 
-  gpt_param = {"engine": "text-davinci-003", "max_tokens": 50, 
+  gpt_param = {"engine": "text-davinci-003", "max_tokens": 50,
                "temperature": 0, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
-  prompt_template = "persona/prompt_template/v2/planning_thought_on_convo_v1.txt"
-  prompt_input = create_prompt_input(persona, all_utt)
+  # V3 Chunk 5.5: v3 template adds INPUT 4 for prior prediction about the
+  # chat partner so the planning thought can explicitly capture prediction-
+  # vs-reveal gaps revealed during the conversation.
+  prompt_template = "persona/prompt_template/v3_ChatGPT/planning_thought_on_convo_v3.txt"
+  prompt_input = create_prompt_input(persona, all_utt, partner_prediction_str=partner_prediction_str)
   prompt = generate_prompt(prompt_input, prompt_template)
 
   fail_safe = get_fail_safe()
@@ -2740,9 +2745,11 @@ def run_gpt_prompt_planning_thought_on_convo(persona, all_utt, test_input=None, 
 
 
 
-def run_gpt_prompt_memo_on_convo(persona, all_utt, test_input=None, verbose=False): 
-  def create_prompt_input(persona, all_utt, test_input=None): 
-    prompt_input = [all_utt, persona.scratch.name, persona.scratch.name, persona.scratch.name]
+def run_gpt_prompt_memo_on_convo(persona, all_utt, test_input=None, verbose=False,
+                                 partner_prediction_str=""):
+  def create_prompt_input(persona, all_utt, test_input=None, partner_prediction_str=""):
+    prompt_input = [all_utt, persona.scratch.name, persona.scratch.name, persona.scratch.name,
+                    partner_prediction_str]
     return prompt_input
   
   def __func_clean_up(gpt_response, prompt=""):
@@ -2775,8 +2782,11 @@ def run_gpt_prompt_memo_on_convo(persona, all_utt, test_input=None, verbose=Fals
   gpt_param = {"engine": "text-davinci-002", "max_tokens": 15, 
                "temperature": 0, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
-  prompt_template = "persona/prompt_template/v3_ChatGPT/memo_on_convo_v1.txt" ########
-  prompt_input = create_prompt_input(persona, all_utt)  ########
+  # V3 Chunk 5.5: v3 template adds INPUT 4 for prior prediction about the
+  # chat partner so the memo can explicitly capture what was learned about
+  # the partner's actual intentions (vs what was predicted going in).
+  prompt_template = "persona/prompt_template/v3_ChatGPT/memo_on_convo_v3.txt" ########
+  prompt_input = create_prompt_input(persona, all_utt, partner_prediction_str=partner_prediction_str)  ########
   prompt = generate_prompt(prompt_input, prompt_template)
   example_output = 'Jane Doe was interesting to talk to.' ########
   special_instruction = 'The output should ONLY contain a string that summarizes anything interesting that the agent may have noticed' ########
@@ -2790,8 +2800,9 @@ def run_gpt_prompt_memo_on_convo(persona, all_utt, test_input=None, verbose=Fals
   gpt_param = {"engine": "text-davinci-003", "max_tokens": 50, 
                "temperature": 0, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
-  prompt_template = "persona/prompt_template/v2/memo_on_convo_v1.txt"
-  prompt_input = create_prompt_input(persona, all_utt)
+  # V3 Chunk 5.5: also pin the davinci fallback path to the v3 template.
+  prompt_template = "persona/prompt_template/v3_ChatGPT/memo_on_convo_v3.txt"
+  prompt_input = create_prompt_input(persona, all_utt, partner_prediction_str=partner_prediction_str)
   prompt = generate_prompt(prompt_input, prompt_template)
 
   fail_safe = get_fail_safe()
@@ -2869,8 +2880,10 @@ def extract_first_json_dict(data_str):
         return None
 
 
-def run_gpt_generate_iterative_chat_utt(maze, init_persona, target_persona, retrieved, curr_context, curr_chat, test_input=None, verbose=False): 
-  def create_prompt_input(maze, init_persona, target_persona, retrieved, curr_context, curr_chat, test_input=None):
+def run_gpt_generate_iterative_chat_utt(maze, init_persona, target_persona, retrieved, curr_context, curr_chat, test_input=None, verbose=False,
+                                        partner_prediction_str=""):
+  def create_prompt_input(maze, init_persona, target_persona, retrieved, curr_context, curr_chat, test_input=None,
+                          partner_prediction_str=""):
     persona = init_persona
     prev_convo_insert = "\n"
     if persona.a_mem.seq_chat: 
@@ -2907,7 +2920,9 @@ def run_gpt_generate_iterative_chat_utt(maze, init_persona, target_persona, retr
       curr_location, curr_context, init_persona.scratch.name, target_persona.scratch.name,
       convo_str, init_persona.scratch.name, target_persona.scratch.name,
       init_persona.scratch.name, init_persona.scratch.name,
-      init_persona.scratch.name
+      init_persona.scratch.name,
+      # V3 Chunk 4: speaker's predicted intention about the listener.
+      partner_prediction_str,
       ]
     return prompt_input
 
@@ -2946,8 +2961,12 @@ def run_gpt_generate_iterative_chat_utt(maze, init_persona, target_persona, retr
     return cleaned_dict
 
   print ("11")
-  prompt_template = "persona/prompt_template/v3_ChatGPT/iterative_convo_v1.txt" 
-  prompt_input = create_prompt_input(maze, init_persona, target_persona, retrieved, curr_context, curr_chat) 
+  # V3 Chunk 4: v3 template adds INPUT 14 for speaker's predicted intention
+  # about the listener, giving chat content a way to reference predictions
+  # (and surface prediction-vs-reveal gaps mid-conversation).
+  prompt_template = "persona/prompt_template/v3_ChatGPT/iterative_convo_v3.txt"
+  prompt_input = create_prompt_input(maze, init_persona, target_persona, retrieved, curr_context, curr_chat,
+                                     partner_prediction_str=partner_prediction_str)
   print ("22")
   prompt = generate_prompt(prompt_input, prompt_template)
   print (prompt)
@@ -3020,6 +3039,54 @@ def run_gpt_prompt_predict_intention(persona, target_name, target_current_act,
   prompt_template = "persona/prompt_template/v3_ChatGPT/predict_intention_v1.txt"
   prompt_input = create_prompt_input(persona, target_name, target_current_act,
                                      retrieved_str, history_str)
+  prompt = generate_prompt(prompt_input, prompt_template)
+  fail_safe = get_fail_safe()
+  output = ChatGPT_safe_generate_response_OLD(prompt, 3, fail_safe,
+                                              __chat_func_validate,
+                                              __chat_func_clean_up, False)
+  if output != False:
+    return output, [output, prompt, gpt_param, prompt_input, fail_safe]
+
+
+def run_gpt_prompt_belief_correction(persona, target_name, predicted, observed_act,
+                                     history_str, test_input=None, verbose=False):
+  """V3 port (Chunk 5) — given a prior prediction about target and the
+  newly observed action, produce a corrected belief about target. Short
+  output string suitable for ambient context in downstream prompts."""
+
+  def create_prompt_input(persona, target_name, predicted, observed_act,
+                          history_str, test_input=None):
+    return [persona.scratch.name,
+            persona.scratch.get_str_iss(),
+            target_name,
+            predicted,
+            observed_act,
+            history_str]
+
+  def __chat_func_clean_up(gpt_response, prompt=""):
+    parsed = gpt_response if isinstance(gpt_response, dict) else extract_first_json_dict(gpt_response)
+    if "corrected_belief" not in parsed:
+      raise ValueError("missing corrected_belief key")
+    return str(parsed["corrected_belief"]).strip()
+
+  def __chat_func_validate(gpt_response, prompt=""):
+    try:
+      result = __chat_func_clean_up(gpt_response, prompt)
+      if not result or len(result) > 400:
+        return False
+      return True
+    except:
+      return False
+
+  def get_fail_safe():
+    return None
+
+  gpt_param = {"engine": "text-davinci-002", "max_tokens": 100,
+               "temperature": 0.3, "top_p": 1, "stream": False,
+               "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
+  prompt_template = "persona/prompt_template/v3_ChatGPT/belief_correction_v1.txt"
+  prompt_input = create_prompt_input(persona, target_name, predicted, observed_act,
+                                     history_str)
   prompt = generate_prompt(prompt_input, prompt_template)
   fail_safe = get_fail_safe()
   output = ChatGPT_safe_generate_response_OLD(prompt, 3, fail_safe,

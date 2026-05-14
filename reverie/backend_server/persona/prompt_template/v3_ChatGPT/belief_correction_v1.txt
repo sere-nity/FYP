@@ -1,0 +1,30 @@
+belief_correction_v1.txt
+
+!<INPUT 0>!: perceiving agent name
+!<INPUT 1>!: perceiving agent's identity stable set (ISS)
+!<INPUT 2>!: target agent name
+!<INPUT 3>!: target's predicted intention from the perceiver's last cycle
+!<INPUT 4>!: target's currently-observed action (what they're actually doing now)
+!<INPUT 5>!: recent prediction-observation history for this target (last few cycles)
+
+<commentblockmarker>###</commentblockmarker>
+Here is a brief description of !<INPUT 0>!.
+!<INPUT 1>!
+
+!<INPUT 0>! recently predicted that !<INPUT 2>! would be:
+"!<INPUT 3>!"
+
+But !<INPUT 0>! now observes !<INPUT 2>! actually doing:
+"!<INPUT 4>!"
+
+!<INPUT 0>!'s prediction-observation history for !<INPUT 2>!:
+!<INPUT 5>!
+
+From !<INPUT 0>!'s perspective, briefly update their belief about !<INPUT 2>! in light of this prediction-observation gap. The corrected belief should:
+- Capture what !<INPUT 0>! has just learned about !<INPUT 2>! (if anything).
+- Be short — a single phrase or sentence describing how !<INPUT 0>! now models !<INPUT 2>!'s current activity or pattern.
+- If the prediction and observation are essentially consistent (i.e., no real divergence), the corrected belief can simply restate or refine the prediction.
+- Do not refer to !<INPUT 2>! by name in the phrase (their identity is recorded separately).
+
+Output ONLY a JSON object, no other text. Format:
+{"corrected_belief": "<short phrase or sentence, 5-25 words>"}

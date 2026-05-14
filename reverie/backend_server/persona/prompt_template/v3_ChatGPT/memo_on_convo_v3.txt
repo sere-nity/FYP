@@ -1,0 +1,18 @@
+memo_on_convo_v3.txt
+
+Variables:
+!<INPUT 0>! -- All convo utterances
+!<INPUT 1>! -- persona name
+!<INPUT 2>! -- persona name
+!<INPUT 3>! -- persona name
+!<INPUT 4>! -- prior prediction about the chat partner (V3; may be empty)
+
+<commentblockmarker>###</commentblockmarker>
+[Conversation]
+!<INPUT 0>!
+
+!<INPUT 4>!
+
+Write down anything from the conversation that !<INPUT 1>! might have found interesting or notable, from !<INPUT 2>!'s perspective. If the chat partner revealed plans or intentions that differ from what !<INPUT 1>! had predicted, note that explicitly as something they learned. Output a single full sentence.
+
+"!<INPUT 3>!

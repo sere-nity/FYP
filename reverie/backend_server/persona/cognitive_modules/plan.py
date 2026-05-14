@@ -974,25 +974,35 @@ def _wait_react(persona, reaction_mode):
 
 def _update_intention_predictions(persona, retrieved, personas):
   """V3 PORT: for each unique persona-subject event in the retrieved dict,
-  predict what that target agent is intending to do next. Writes results
-  to persona.scratch.intention_history.
+  run the V3 cognitive loop:
+    (1) resolve_observation — fill latest open prediction with observed act
+    (2) run_belief_correction — if there's something to correct, produce
+        a corrected belief that supersedes the prediction going forward
+    (3) predict_target_intention — write a new prediction entry, throttled
+        by MIN_PREDICTION_INTERVAL_TICKS to avoid excessive call rate
 
-  Calls predict_target_intention once per UNIQUE target per tick (dedup'd
-  by name). Decoupled from _should_react so predictions update even when
-  the persona is chatting/waiting and even when no reaction is contemplated.
+  Ordering matters: correction fires BEFORE the new prediction so the
+  prediction prompt sees the corrected belief in history.
 
-  Trade-off vs focal-only: more LLM calls per tick (typically 1-3 when
-  multiple agents are in vision), but intention_history populates faster
-  for downstream planning prompts that benefit from broad coverage.
-  Empirically tunable — if smoke-test reveals this is over-firing,
-  switch to focal-only by reading focused_event from _choose_retrieved.
+  Throttle: predict_target_intention only fires if it's been at least
+  MIN_PREDICTION_INTERVAL_TICKS since the last prediction for this target.
+  resolve_observation + run_belief_correction always fire (cheap or
+  short-circuited if no open entry / no mismatch).
   """
   try:
-    from persona.cognitive_modules.intention import predict_target_intention
+    from persona.cognitive_modules.intention import (
+        predict_target_intention,
+        resolve_observation,
+        run_belief_correction,
+        should_fire_belief_correction,
+        _current_step_int,
+        MIN_PREDICTION_INTERVAL_TICKS,
+    )
   except Exception as exc:
     print(f"[V3 import error] intention module: {exc}", flush=True)
     return
 
+  current_step = _current_step_int(persona)
   seen_targets = set()
   for event_desc, event_dict in retrieved.items():
     curr_event = event_dict.get("curr_event")
@@ -1007,11 +1017,35 @@ def _update_intention_predictions(persona, retrieved, personas):
       continue
     if subject == persona.scratch.name:
       continue
-
+    seen_targets.add(subject)
     target_persona = personas[subject]
+
+    # Phase 1: resolve any open prediction
+    resolved_entry = None
+    try:
+      resolved_entry = resolve_observation(persona, target_persona)
+    except Exception as exc:
+      print(f"[V3 resolve_observation error] {persona.scratch.name} -> "
+            f"{subject}: {exc}", flush=True)
+
+    # Phase 2: fire belief correction only if the target has moved on to a
+    # meaningfully different activity since we predicted (gate avoids
+    # spending an LLM call when the target is still mid-same-activity).
+    if resolved_entry is not None and should_fire_belief_correction(resolved_entry):
+      try:
+        run_belief_correction(persona, target_persona, resolved_entry)
+      except Exception as exc:
+        print(f"[V3 run_belief_correction error] {persona.scratch.name} -> "
+              f"{subject}: {exc}", flush=True)
+
+    # Phase 3: predict (throttled) — skip if last prediction is still fresh
+    last_entries = persona.scratch.intention_history.get(subject, [])
+    if last_entries:
+      last_step = last_entries[-1].get("step", 0)
+      if current_step - last_step < MIN_PREDICTION_INTERVAL_TICKS:
+        continue
     try:
       predict_target_intention(persona, target_persona)
-      seen_targets.add(subject)
     except Exception as exc:
       print(f"[V3 predict_target_intention error] {persona.scratch.name} -> "
             f"{subject}: {exc}", flush=True)

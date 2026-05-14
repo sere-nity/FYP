@@ -134,14 +134,10 @@ Wires `predict_target_intention()` at entry of perceived-agent branch. Populates
 
 **Smoke test**: distribution of decision outcomes doesn't degenerate; manual inspection shows intention context in prompts.
 
-### Chunk 4: Hook predictions into generate_convo
-**Behavioural effect**: chat content explicitly references predictions when a chat is initiated.
+### Chunk 4: Hook predictions into generate_convo — DEFERRED / MERGED
+**Status**: Deferred after empirical reasoning. The convo prompts already pull rich context (retrieved memories, last-chat, ISS). A standalone prediction injection here would mostly be redundant *unless* Chunk 5 is also wired, since the value of having the prediction in chat is verbal manifestation of prediction-vs-reveal surprise ("I thought you were heading to the library — what's up?"). If we revisit, fold it into Chunk 5's belief-correction loop as a chat-time check.
 
-**Files**:
-- `prompt_template/v3_ChatGPT/iterative_convo_v3.txt` (new, extending existing)
-- `prompt_template/run_gpt_prompt.py` — update conversation generation wrapper
-
-**Smoke test**: chat content occasionally features intention-referencing openers ("I thought you were heading to the cafe...").
+**Decision**: skip standalone implementation; the chat-time prediction reference can be added inside Chunk 5's flow if needed during Chunk 7 macro analysis.
 
 ### Chunk 5 (revised): resolve_observation + belief_correction
 **Behavioural effect**: predictions self-correct over time; belief-correction thoughts feed into associative memory and influence future retrieval.
@@ -154,12 +150,8 @@ Wires `predict_target_intention()` at entry of perceived-agent branch. Populates
 
 **Smoke test**: `belief_correction_count > 0` across agents; some entries have `corrected_belief` populated; associative-memory thoughts include reflective phrases ("I thought X would Y but...").
 
-### Chunk 6: Re-enable react_mode 2 with intention-informed semantics
-**Behavioural effect**: a third reaction option (continue-own-activity) appears, taken when target's predicted intention is incompatible with conversation.
-
-**Files**: `plan.py:lets_react`, `decide_to_react_v3.txt`.
-
-**Smoke test**: `react_mode == "2"` outcomes appear; agents picking this don't change their action.
+### Chunk 6: ~~Re-enable react_mode 2 with intention-informed semantics~~ — OBSOLETED
+**Status**: Obsoleted by Chunk 3's redesign. We removed the entire wait/continue pathway from `_should_react` (since V1's token-budget quirk made it de facto unreachable in V1 and V2 baselines anyway). V3's reactive layer is now a single intention-aware chat gate via the upgraded `decide_to_talk`. There's no react_mode 2 to re-enable. The `decide_to_react` and `lets_react` functions still exist in plan.py but are no longer called.
 
 ### Chunk 7: Full V3 run
 - Fork from `base_the_ville_n25`, name `base_the_ville_n25_v3_4.1mini`
