@@ -151,6 +151,15 @@ class WorkingContext:
     setattr(self._scratch, attr, curr.replace(old, new))
     return self.get_value(label)
 
+  def rewrite(self, label, content):
+    """Overwrite an editable block's ENTIRE value — writes through to Scratch.
+    Used by Chunk 3's core_memory_rewrite (Letta's rethink_memory analog).
+    append/replace cannot do a clean wholesale rewrite, which a full identity
+    revision (revise_identity) needs."""
+    attr = self._editable_attr(label)
+    setattr(self._scratch, attr, content)
+    return self.get_value(label)
+
   # -- maintenance / rendering ----------------------------------------------
 
   def overflowing_blocks(self):

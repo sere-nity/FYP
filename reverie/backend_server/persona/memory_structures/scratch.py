@@ -411,6 +411,15 @@ class Scratch:
     commonset += f"Lifestyle: {self.lifestyle}\n"
     commonset += f"Daily plan requirement: {self.daily_plan_req}\n"
     commonset += f"Current Date: {self.curr_time.strftime('%A %B %d')}\n"
+    # V4 (MemGPT port), Chunk 3: append a short recent-events tail so the
+    # FIFO window is ambient at every ISS call site. Kept short (last ~8, not
+    # the full FIFO window) — get_str_iss feeds high-frequency cheap calls
+    # such as poignancy scoring, which the full window would bloat. The
+    # tool-enabled sites get the full FIFO via the tool-loop's ambient
+    # context. getattr fallback: plain-ISS behavior if the ref isn't wired.
+    fifo = getattr(self, "fifo_queue", None)
+    if fifo is not None:
+      commonset += f"Recent events:\n{fifo.to_prompt_str(n=8)}\n"
     return commonset
 
 

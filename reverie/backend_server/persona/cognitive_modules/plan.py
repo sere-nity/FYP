@@ -414,57 +414,47 @@ def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start
 # CHAPTER 3: Plan
 ##############################################################################
 
-def revise_identity(persona): 
+def revise_identity(persona, verbose=False):
+  """V4 (MemGPT / Letta port), Chunk 3 — agent-driven identity revision.
+
+  V1 ran new_retrieve + 4 fixed LLM calls (plan_note, thought_note,
+  new_currently, new_daily_req) and wrote scratch.currently +
+  scratch.daily_plan_req. V4 replaces all of that with a single agent-driven
+  tool-loop: the agent searches its recall/archival memory for important
+  recent events as it sees fit, then rewrites its `currently` and
+  `daily_plan_req` working-context blocks via core_memory_rewrite. Those
+  block edits write through to scratch (working_context is a view over it),
+  so the side effect is the same as V1's — only the locus of control moves
+  from framework to agent. This is the first cognitive site converted to
+  the V4 tool-loop.
+  """
+  from persona.cognitive_modules.memory_tools import run_tool_loop
+
   p_name = persona.scratch.name
+  today = persona.scratch.curr_time.strftime('%A %B %d')
+  yesterday = (persona.scratch.curr_time
+               - datetime.timedelta(days=1)).strftime('%A %B %d')
 
-  focal_points = [f"{p_name}'s plan for {persona.scratch.get_str_curr_date_str()}.",
-                  f"Important recent events for {p_name}'s life."]
-  retrieved = new_retrieve(persona, focal_points)
+  task = (
+    f"It is now {today}, the start of a new day. Reflect on how you have "
+    f"been and what is ahead, then revise your sense of who you are right "
+    f"now. Do two things:\n"
+    f"1. Rewrite your 'currently' block to your status for {today} — "
+    f"reflecting your thoughts at the end of {yesterday}. Write it in the "
+    f"third person, in the form 'Status: <new status>'. If there is any "
+    f"scheduling information, be specific (date, time, location).\n"
+    f"2. Rewrite your 'daily_plan_req' block with your broad-strokes plan "
+    f"for {today} — a list of 4 to 6 items with times "
+    f"(e.g. 'have lunch at 12:00 pm').\n"
+    f"Search your recall and archival memory for important recent events if "
+    f"that would help. Use core_memory_rewrite to update each block. Finish "
+    f"only once both blocks reflect the new day.")
 
-  statements = "[Statements]\n"
-  for key, val in retrieved.items():
-    for i in val: 
-      statements += f"{i.created.strftime('%A %B %d -- %H:%M %p')}: {i.embedding_key}\n"
-
-  # print (";adjhfno;asdjao;idfjo;af", p_name)
-  plan_prompt = statements + "\n"
-  plan_prompt += f"Given the statements above, is there anything that {p_name} should remember as they plan for"
-  plan_prompt += f" *{persona.scratch.curr_time.strftime('%A %B %d')}*? "
-  plan_prompt += f"If there is any scheduling information, be as specific as possible (include date, time, and location if stated in the statement)\n\n"
-  plan_prompt += f"Write the response from {p_name}'s perspective."
-  plan_note = ChatGPT_single_request(plan_prompt)
-  # print (plan_note)
-
-  thought_prompt = statements + "\n"
-  thought_prompt += f"Given the statements above, how might we summarize {p_name}'s feelings about their days up to now?\n\n"
-  thought_prompt += f"Write the response from {p_name}'s perspective."
-  thought_note = ChatGPT_single_request(thought_prompt)
-  # print (thought_note)
-
-  currently_prompt = f"{p_name}'s status from {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}:\n"
-  currently_prompt += f"{persona.scratch.currently}\n\n"
-  currently_prompt += f"{p_name}'s thoughts at the end of {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}:\n" 
-  currently_prompt += (plan_note + thought_note).replace('\n', '') + "\n\n"
-  currently_prompt += f"It is now {persona.scratch.curr_time.strftime('%A %B %d')}. Given the above, write {p_name}'s status for {persona.scratch.curr_time.strftime('%A %B %d')} that reflects {p_name}'s thoughts at the end of {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}. Write this in third-person talking about {p_name}."
-  currently_prompt += f"If there is any scheduling information, be as specific as possible (include date, time, and location if stated in the statement).\n\n"
-  currently_prompt += "Follow this format below:\nStatus: <new status>"
-  # print ("DEBUG ;adjhfno;asdjao;asdfsidfjo;af", p_name)
-  # print (currently_prompt)
-  new_currently = ChatGPT_single_request(currently_prompt)
-  # print (new_currently)
-  # print (new_currently[10:])
-
-  persona.scratch.currently = new_currently
-
-  daily_req_prompt = persona.scratch.get_str_iss() + "\n"
-  daily_req_prompt += f"Today is {persona.scratch.curr_time.strftime('%A %B %d')}. Here is {persona.scratch.name}'s plan today in broad-strokes (with the time of the day. e.g., have a lunch at 12:00 pm, watch TV from 7 to 8 pm).\n\n"
-  daily_req_prompt += f"Follow this format (the list should have 4~6 items but no more):\n"
-  daily_req_prompt += f"1. wake up and complete the morning routine at <time>, 2. ..."
-
-  new_daily_req = ChatGPT_single_request(daily_req_prompt)
-  new_daily_req = new_daily_req.replace('\n', ' ')
-  print ("WE ARE HERE!!!", new_daily_req)
-  persona.scratch.daily_plan_req = new_daily_req
+  # max_rounds 6 (vs the default 4): revise_identity legitimately needs ~3
+  # rounds (rewrite currently, rewrite daily_plan_req, done); the extra slack
+  # absorbs an optional search or a self-corrected malformed call without
+  # hitting the forced cap.
+  run_tool_loop(persona, task, max_rounds=6, verbose=verbose)
 
 
 def _long_term_planning(persona, new_day): 

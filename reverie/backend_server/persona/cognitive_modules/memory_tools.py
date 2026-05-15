@@ -10,14 +10,17 @@ ambient context (working_context + fifo_queue) and a menu of memory tools,
 and it self-directs — searching deeper memory and/or editing its working
 context — across multiple rounds before producing a final answer.
 
-The five tools mirror MemGPT/Letta's standard memory toolset
+The tools mirror MemGPT/Letta's standard memory toolset
 (letta/functions/function_sets/base.py):
 
-  core_memory_append(label, content)   -- edit working context (write)
-  core_memory_replace(label, old, new) -- edit working context (write)
-  search_recall(query[, page])         -- search raw transcript (read)
-  search_archival(query)               -- search reflections (read)
-  archival_insert(content)             -- commit a fact to archival (write)
+  core_memory_append(label, content)    -- edit working context (write)
+  core_memory_replace(label, old, new)  -- edit working context (write)
+  core_memory_rewrite(label, content)   -- overwrite a block (write; Letta's
+                                           rethink_memory analog — needed for
+                                           wholesale rewrites like revise_identity)
+  search_recall(query[, page])          -- search raw transcript (read)
+  search_archival(query)                -- search reflections (read)
+  archival_insert(content)              -- commit a fact to archival (write)
 
 Tool calling is prompt-based (the model emits JSON we parse), not the native
 function-calling API — this keeps gpt-4.1-mini consistent across all five
@@ -60,8 +63,10 @@ TOOL_DESCRIPTIONS = """You can use these memory tools before answering:
   you have deliberately committed to long-term memory.
 - core_memory_append(label, content): add a line to one of your editable
   working-context blocks.
-- core_memory_replace(label, old, new): replace text in an editable
-  working-context block.
+- core_memory_replace(label, old, new): replace a piece of text in an
+  editable working-context block.
+- core_memory_rewrite(label, content): replace the ENTIRE contents of an
+  editable working-context block with new text.
   Editable block labels: currently, lifestyle, daily_plan_req.
   (The 'persona' block is read-only — it cannot be edited.)
 - archival_insert(content): permanently commit an important, self-contained
@@ -95,6 +100,23 @@ def _tool_core_memory_replace(persona, args):
     return "ERROR: core_memory_replace needs a 'label'."
   persona.working_context.replace(label, old, new)
   return f"OK. Replaced text in working-context block '{label}'."
+
+
+def _tool_core_memory_rewrite(persona, args):
+  label = args.get("label", "")
+  content = args.get("content", "")
+  # Tolerance: prompt-based models sometimes emit {"<block label>":
+  # "<content>"} instead of the {"label": ..., "content": ...} shape. If
+  # label/content are absent but args has exactly one key naming a known
+  # block, interpret it that way — saves a wasted self-correction round.
+  if not label and not content and len(args) == 1:
+    only_key = next(iter(args))
+    if persona.working_context.has_block(only_key):
+      label, content = only_key, args[only_key]
+  if not label:
+    return "ERROR: core_memory_rewrite needs a 'label'."
+  persona.working_context.rewrite(label, content)
+  return f"OK. Rewrote working-context block '{label}'."
 
 
 def _tool_search_recall(persona, args):
@@ -138,6 +160,7 @@ def _tool_archival_insert(persona, args):
 _TOOLS = {
   "core_memory_append": _tool_core_memory_append,
   "core_memory_replace": _tool_core_memory_replace,
+  "core_memory_rewrite": _tool_core_memory_rewrite,
   "search_recall": _tool_search_recall,
   "search_archival": _tool_search_archival,
   "archival_insert": _tool_archival_insert,
