@@ -19,6 +19,11 @@ from global_methods import *
 from persona.memory_structures.spatial_memory import *
 from persona.memory_structures.associative_memory import *
 from persona.memory_structures.scratch import *
+# V4 (MemGPT / Letta port): MemGPT-tier VIEWS over V1's two stores.
+from persona.memory_structures.working_context import WorkingContext
+from persona.memory_structures.fifo_queue import FIFOQueue
+from persona.memory_structures.recall_storage import RecallStorage
+from persona.memory_structures.archival_storage import ArchivalStorage
 
 from persona.cognitive_modules.perceive import *
 from persona.cognitive_modules.retrieve import *
@@ -43,9 +48,27 @@ class Persona:
     # <s_mem> is the persona's associative memory. 
     f_a_mem_saved = f"{folder_mem_saved}/bootstrap_memory/associative_memory"
     self.a_mem = AssociativeMemory(f_a_mem_saved)
-    # <scratch> is the persona's scratch (short term memory) space. 
+    # <scratch> is the persona's scratch (short term memory) space.
     scratch_saved = f"{folder_mem_saved}/bootstrap_memory/scratch.json"
     self.scratch = Scratch(scratch_saved)
+
+    # V4 (MemGPT / Letta port): MemGPT-tier VIEWS over V1's two existing
+    # stores — a_mem and scratch (Design B — see V4_PORT_PLAN.md). None of
+    # these own data; all persistence is handled by a_mem.save() / scratch.save().
+    #  - working_context: labeled-block VIEW over scratch (the ISS fields).
+    #    Ambient.
+    #  - fifo_queue: VIEW over a_mem — recent-K window of events + chats.
+    #    Ambient. FIFO ⊆ recall.
+    #  - recall_storage: VIEW over a_mem (seq_event + seq_chat) — the raw
+    #    transcript. Searched on demand.
+    #  - archival_storage: VIEW over a_mem (seq_thought) — distilled
+    #    reflections. Searched on demand.
+    # Chunk 1 only constructs these; the cognitive loop is untouched until
+    # later chunks wire them in.
+    self.working_context = WorkingContext(self.scratch)
+    self.fifo_queue = FIFOQueue(self.a_mem)
+    self.recall_storage = RecallStorage(self.a_mem)
+    self.archival_storage = ArchivalStorage(self.a_mem)
 
 
   def save(self, save_folder): 
@@ -71,11 +94,16 @@ class Persona:
     f_a_mem = f"{save_folder}/associative_memory"
     self.a_mem.save(f_a_mem)
 
-    # Scratch contains non-permanent data associated with the persona. When 
+    # Scratch contains non-permanent data associated with the persona. When
     # it is saved, it takes a json form. When we load it, we move the values
-    # to Python variables. 
+    # to Python variables.
     f_scratch = f"{save_folder}/scratch.json"
     self.scratch.save(f_scratch)
+
+    # V4 (MemGPT / Letta port): the four memory tiers (working_context,
+    # fifo_queue, recall_storage, archival_storage) are VIEWS over a_mem and
+    # scratch — they own no data and need no separate save. a_mem.save() and
+    # scratch.save() above already persisted everything they expose.
 
 
   def perceive(self, maze):
