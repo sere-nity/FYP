@@ -34,12 +34,6 @@ block.
 """
 
 
-# Per-block character cap. Letta's CORE_MEMORY_BLOCK_CHAR_LIMIT is 20000;
-# ours is deliberately 10x tighter — V4 runs on a smaller context budget and
-# we want memory-pressure compaction to trigger meaningfully.
-DEFAULT_BLOCK_CHAR_LIMIT = 2000
-
-
 # Editable blocks: (label, scratch attribute, description). Order = render
 # order. The read-only `persona` block is handled separately as a computed
 # aggregate of the immutable identity fields.
@@ -60,15 +54,11 @@ class Block:
   at the moment of construction. Edits do not go through Block — they go
   through WorkingContext.append / .replace, which write back to Scratch.
   """
-  def __init__(self, label, value, read_only, limit, description):
+  def __init__(self, label, value, read_only, description):
     self.label = label
     self.value = value
     self.read_only = read_only
-    self.limit = limit
     self.description = description
-
-  def is_over_limit(self):
-    return len(self.value or "") > self.limit
 
 
 class WorkingContext:
@@ -96,11 +86,10 @@ class WorkingContext:
   def blocks(self):
     """All blocks in render order, as point-in-time Block views."""
     out = [Block("persona", self._persona_value(), True,
-                 DEFAULT_BLOCK_CHAR_LIMIT,
                  "Immutable identity of the agent.")]
     for label, attr, desc in _EDITABLE_BLOCKS:
       out.append(Block(label, getattr(self._scratch, attr, "") or "",
-                        False, DEFAULT_BLOCK_CHAR_LIMIT, desc))
+                        False, desc))
     return out
 
   def has_block(self, label):
@@ -132,9 +121,7 @@ class WorkingContext:
 
   def append(self, label, content):
     """Append content to an editable block — writes through to Scratch.
-    Backs the core_memory_append tool. Allows the block to exceed its limit;
-    memory-pressure compaction handles overflow (MemGPT issues a
-    memory-pressure warning rather than a hard rejection)."""
+    Backs the core_memory_append tool."""
     attr = self._editable_attr(label)
     curr = getattr(self._scratch, attr, "") or ""
     sep = "\n" if curr else ""
@@ -160,11 +147,7 @@ class WorkingContext:
     setattr(self._scratch, attr, content)
     return self.get_value(label)
 
-  # -- maintenance / rendering ----------------------------------------------
-
-  def overflowing_blocks(self):
-    """Labels of blocks currently over their char limit (compaction input)."""
-    return [b.label for b in self.blocks() if b.is_over_limit()]
+  # -- rendering ------------------------------------------------------------
 
   def to_prompt_str(self):
     """Render all blocks for ambient injection into a prompt."""
