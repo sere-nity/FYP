@@ -32,9 +32,6 @@ literal presence of the query. archival_storage stays pure-semantic (curated
 knowledge is searched by concept) — recall is hybrid because a transcript
 benefits from exact matching. Recency is handled ambiently by the FIFO queue,
 not as a search-ranking weight (see V4_PORT_PLAN.md).
-
-Chunk 1 scope: read interface (hybrid search). The agent-driven search_recall
-*tool* that wraps this arrives in Chunk 2.
 """
 
 from numpy import dot

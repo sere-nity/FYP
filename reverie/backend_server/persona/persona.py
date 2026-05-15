@@ -63,16 +63,14 @@ class Persona:
     #    transcript. Searched on demand.
     #  - archival_storage: VIEW over a_mem (seq_thought) — distilled
     #    reflections. Searched on demand.
-    # Chunk 1 only constructs these; the cognitive loop is untouched until
-    # later chunks wire them in.
     self.working_context = WorkingContext(self.scratch)
     self.fifo_queue = FIFOQueue(self.a_mem)
     self.recall_storage = RecallStorage(self.a_mem)
     self.archival_storage = ArchivalStorage(self.a_mem)
-    # V4 Chunk 3: back-ref so Scratch.get_str_iss() can render a short
-    # recent-events tail from the FIFO — makes the FIFO window ambient at all
-    # ~10 ISS call sites. (Scratch has no a_mem of its own; this ref bridges
-    # it. get_str_iss falls back to plain-ISS behavior if the ref is absent.)
+    # Back-ref so Scratch.get_str_iss() can render a short recent-events tail
+    # from the FIFO — makes the FIFO window ambient at every ISS call site.
+    # (Scratch has no a_mem of its own; this ref bridges it. get_str_iss
+    # falls back to plain-ISS behavior if the ref is absent.)
     self.scratch.fifo_queue = self.fifo_queue
 
 

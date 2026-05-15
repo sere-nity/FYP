@@ -26,17 +26,17 @@ owns no data and needs no separate persistence — Scratch.save() already
 persists currently / lifestyle / daily_plan_req. There is one source of
 truth: Scratch.
 
-Reads: get_str_iss() is reimplemented to render this view (Chunk 3), so all
-~10 ISS call sites inherit it. Writes: V1's existing writes to these scratch
-fields still function (writing the field IS writing the block); Chunk 2 adds
-the agent-driven core_memory_append / core_memory_replace tools, which write
-through this view back into Scratch.
+The view is consumed two ways. Ambiently: the tool-loop injects
+to_prompt_str() into its prompt context. By the agent: the core_memory_*
+tools write through this view back into Scratch. V1's own writes to these
+scratch fields keep working unchanged — writing the field IS writing the
+block.
 """
 
 
 # Per-block character cap. Letta's CORE_MEMORY_BLOCK_CHAR_LIMIT is 20000;
 # ours is deliberately 10x tighter — V4 runs on a smaller context budget and
-# we want Chunk 4's memory-pressure compaction to trigger meaningfully.
+# we want memory-pressure compaction to trigger meaningfully.
 DEFAULT_BLOCK_CHAR_LIMIT = 2000
 
 
@@ -132,8 +132,8 @@ class WorkingContext:
 
   def append(self, label, content):
     """Append content to an editable block — writes through to Scratch.
-    Used by Chunk 2's core_memory_append. Allows the block to exceed its
-    limit; Chunk 4's compaction handles overflow (MemGPT issues a
+    Backs the core_memory_append tool. Allows the block to exceed its limit;
+    memory-pressure compaction handles overflow (MemGPT issues a
     memory-pressure warning rather than a hard rejection)."""
     attr = self._editable_attr(label)
     curr = getattr(self._scratch, attr, "") or ""
@@ -143,7 +143,7 @@ class WorkingContext:
 
   def replace(self, label, old, new):
     """Replace a substring in an editable block — writes through to Scratch.
-    Used by Chunk 2's core_memory_replace."""
+    Backs the core_memory_replace tool."""
     attr = self._editable_attr(label)
     curr = getattr(self._scratch, attr, "") or ""
     if old not in curr:
@@ -153,7 +153,7 @@ class WorkingContext:
 
   def rewrite(self, label, content):
     """Overwrite an editable block's ENTIRE value — writes through to Scratch.
-    Used by Chunk 3's core_memory_rewrite (Letta's rethink_memory analog).
+    Backs the core_memory_rewrite tool (Letta's rethink_memory analog).
     append/replace cannot do a clean wholesale rewrite, which a full identity
     revision (revise_identity) needs."""
     attr = self._editable_attr(label)
@@ -163,7 +163,7 @@ class WorkingContext:
   # -- maintenance / rendering ----------------------------------------------
 
   def overflowing_blocks(self):
-    """Labels of blocks currently over their char limit (Chunk 4 compaction)."""
+    """Labels of blocks currently over their char limit (compaction input)."""
     return [b.label for b in self.blocks() if b.is_over_limit()]
 
   def to_prompt_str(self):

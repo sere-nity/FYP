@@ -18,46 +18,7 @@ from persona.prompt_template.run_gpt_prompt import *
 from persona.prompt_template.gpt_structure import *
 from persona.cognitive_modules.retrieve import *
 
-def generate_focal_points(persona, n=3): 
-  if debug: print ("GNS FUNCTION: <generate_focal_points>")
-  
-  nodes = [[i.last_accessed, i]
-            for i in persona.a_mem.seq_event + persona.a_mem.seq_thought
-            if "idle" not in i.embedding_key]
-
-  nodes = sorted(nodes, key=lambda x: x[0])
-  nodes = [i for created, i in nodes]
-
-  statements = ""
-  for node in nodes[-1*persona.scratch.importance_ele_n:]: 
-    statements += node.embedding_key + "\n"
-
-  result = run_gpt_prompt_focal_pt(persona, statements, n)
-  return result[0] if result is not None else []
-
-
-def generate_insights_and_evidence(persona, nodes, n=5): 
-  if debug: print ("GNS FUNCTION: <generate_insights_and_evidence>")
-
-  statements = ""
-  for count, node in enumerate(nodes): 
-    statements += f'{str(count)}. {node.embedding_key}\n'
-
-  result = run_gpt_prompt_insight_and_guidance(persona, statements, n)
-  ret = result[0] if result is not None else None
-
-  print (ret)
-  try: 
-
-    for thought, evi_raw in ret.items(): 
-      evidence_node_id = [nodes[i].node_id for i in evi_raw]
-      ret[thought] = evidence_node_id
-    return ret
-  except: 
-    return {"this is blank": "node_1"} 
-
-
-def generate_action_event_triple(act_desp, persona): 
+def generate_action_event_triple(act_desp, persona):
   """TODO 
 
   INPUT: 
@@ -104,38 +65,40 @@ def generate_memo_on_convo(persona, all_utt):
 
 def run_reflect(persona):
   """
-  Run the actual reflection. We generate the focal points, retrieve any 
-  relevant nodes, and generate thoughts and insights. 
+  Run the actual reflection as an agent-driven tool-loop.
 
-  INPUT: 
+  V1 reflection was framework-orchestrated: the framework picked focal points,
+  retrieved nodes for each, and generated insights. V4 hands the persona its
+  recent salient experiences and lets it self-direct — searching its own
+  memory for what is worth understanding more deeply, then committing the
+  insights it derives to archival memory via archival_insert.
+
+  INPUT:
     persona: Current Persona object
-  Output: 
+  Output:
     None
   """
-  # Reflection requires certain focal points. Generate that first. 
-  focal_points = generate_focal_points(persona, 3)
-  # Retrieve the relevant Nodes object for each of the focal points. 
-  # <retrieved> has keys of focal points, and values of the associated Nodes. 
-  retrieved = new_retrieve(persona, focal_points)
+  from persona.cognitive_modules.memory_tools import run_tool_loop
 
-  # For each of the focal points, generate thoughts and save it in the 
-  # agent's memory. 
-  for focal_pt, nodes in retrieved.items(): 
-    xx = [i.embedding_key for i in nodes]
-    for xxx in xx: print (xxx)
+  # The most recent salient (non-idle) memory statements — V1's focal-point
+  # source. They seed the loop with concrete material to reflect on.
+  nodes = sorted(
+      ([i.last_accessed, i]
+       for i in persona.a_mem.seq_event + persona.a_mem.seq_thought
+       if "idle" not in i.embedding_key),
+      key=lambda x: x[0])
+  recent = nodes[-1 * persona.scratch.importance_ele_n:]
+  statements = "\n".join(i.embedding_key for _, i in recent)
 
-    thoughts = generate_insights_and_evidence(persona, nodes, 5)
-    for thought, evidence in thoughts.items(): 
-      created = persona.scratch.curr_time
-      expiration = persona.scratch.curr_time + datetime.timedelta(days=30)
-      s, p, o = generate_action_event_triple(thought, persona)
-      keywords = set([s, p, o])
-      thought_poignancy = generate_poig_score(persona, "thought", thought)
-      thought_embedding_pair = (thought, get_embedding(thought))
-
-      persona.a_mem.add_thought(created, expiration, s, p, o, 
-                                thought, keywords, thought_poignancy, 
-                                thought_embedding_pair, evidence)
+  task = ("Step back and reflect on your recent experiences:\n"
+          f"{statements}\n\n"
+          "Search your memory for anything that helps you understand these "
+          "experiences more deeply. Then derive the higher-level insights "
+          "they support — patterns you notice, conclusions you draw, or "
+          "things you now believe about yourself or other people — and "
+          "commit each insight to your long-term memory with archival_insert. "
+          "Finish once you have recorded the insights worth keeping.")
+  run_tool_loop(persona, task, max_rounds=6)
 
 
 def reflection_trigger(persona): 

@@ -16,7 +16,7 @@ associative-memory thought sequence:
 
 V1's reflection cycle already populates seq_thought automatically, so archival
 is not empty at start — it accumulates the agent's reflective conclusions.
-Chunk 2 adds an `archival_insert` agent tool: deliberate commits route through
+The `archival_insert` agent tool routes deliberate commits through
 a_mem.add_thought(), becoming thought nodes, so they land in this same view
 and persist via AssociativeMemory.save().
 
@@ -27,9 +27,6 @@ not the raw transcript. Events + chats (raw) live in recall_storage.
 
 Search ranking: embedding cosine similarity (relevance-only), faithful to
 V1's new_retrieve.extract_relevance. See V4_PORT_PLAN.md.
-
-Chunk 1 scope: read interface (embedding-similarity search).
-archival_insert arrives Chunk 2.
 """
 
 from numpy import dot
@@ -66,9 +63,6 @@ class ArchivalStorage:
     Mirrors MemGPT's archival_memory_search. Ranking is embedding cosine
     similarity — the relevance term of V1's new_retrieve, exposed as a
     stand-alone query. Returns a list of ConceptNode, most-relevant-first.
-
-    Chunk 1 provides the read path; archival_memory_insert (deliberate
-    commitment) arrives in Chunk 2.
     """
     candidates = list(self._a_mem.seq_thought)
     if not query or not candidates:

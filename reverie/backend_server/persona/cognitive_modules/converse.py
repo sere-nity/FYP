@@ -18,6 +18,12 @@ from persona.memory_structures.scratch import *
 from persona.cognitive_modules.retrieve import *
 from persona.prompt_template.run_gpt_prompt import *
 
+# V4: a recalled-context line, shaped so a tool-loop's free-text recollection
+# can ride through run_gpt_generate_iterative_chat_utt's `retrieved` dict
+# (which only ever reads each value's .description).
+from collections import namedtuple
+_CtxLine = namedtuple("_CtxLine", ["description"])
+
 def generate_agent_chat_summarize_ideas(init_persona, 
                                         target_persona, 
                                         retrieved, 
@@ -125,59 +131,57 @@ def generate_one_utterance(maze, init_persona, target_persona, retrieved, curr_c
 
   return x["utterance"], x["end"]
 
-def agent_chat_v2(maze, init_persona, target_persona): 
+def gather_chat_context(speaker, listener, curr_chat):
+  """V4: the speaker self-directs a memory tool-loop to recall what it needs
+  before its next line.
+
+  V1 ran a fixed framework cascade here — a broad name-keyed retrieval, a
+  relationship summary, then a focused retrieval. V4 replaces the cascade
+  with run_tool_loop: the speaker decides for itself what to search. Returns
+  the agent's recalled-context summary, ready to feed the utterance prompt."""
+  from persona.cognitive_modules.memory_tools import run_tool_loop
+  convo_so_far = "\n".join(": ".join(row) for row in curr_chat)
+  if not convo_so_far:
+    convo_so_far = "[The conversation has not started yet.]"
+  task = (f"You are in a conversation with {listener.scratch.name}, who is "
+          f"currently {listener.scratch.act_description}.\n"
+          f"Conversation so far:\n{convo_so_far}\n\n"
+          f"Search your memory for anything about {listener.scratch.name}, "
+          f"your history together, or the current topic that would help you "
+          f"say something relevant and in character. Finish with a short "
+          f"summary of what you recalled that you want to draw on for your "
+          f"next line.")
+  result, _ = run_tool_loop(speaker, task)
+  recalled = str(result.get("result", ""))
+  return {"recalled context": [_CtxLine(line) for line in recalled.split("\n")
+                               if line.strip()]}
+
+
+def agent_chat_v2(maze, init_persona, target_persona):
+  """V4: each utterance is preceded by an agent-driven memory tool-loop.
+
+  The conversation loop and the utterance generator are unchanged from V1 —
+  only how the per-utterance context is gathered differs (gather_chat_context
+  instead of the framework's retrieve-and-summarize cascade), so the changed
+  variable is isolated to the retrieval mechanism."""
   curr_chat = []
-  print ("July 23")
-
-  for i in range(8): 
-    focal_points = [f"{target_persona.scratch.name}"]
-    retrieved = new_retrieve(init_persona, focal_points, 50)
-    relationship = generate_summarize_agent_relationship(init_persona, target_persona, retrieved)
-    print ("-------- relationshopadsjfhkalsdjf", relationship)
-    last_chat = ""
-    for i in curr_chat[-4:]:
-      last_chat += ": ".join(i) + "\n"
-    if last_chat: 
-      focal_points = [f"{relationship}", 
-                      f"{target_persona.scratch.name} is {target_persona.scratch.act_description}", 
-                      last_chat]
-    else: 
-      focal_points = [f"{relationship}", 
-                      f"{target_persona.scratch.name} is {target_persona.scratch.act_description}"]
-    retrieved = new_retrieve(init_persona, focal_points, 15)
-    utt, end = generate_one_utterance(maze, init_persona, target_persona, retrieved, curr_chat)
-
+  for _ in range(8):
+    retrieved = gather_chat_context(init_persona, target_persona, curr_chat)
+    utt, end = generate_one_utterance(maze, init_persona, target_persona,
+                                      retrieved, curr_chat)
     curr_chat += [[init_persona.scratch.name, utt]]
     if end:
       break
 
-
-    focal_points = [f"{init_persona.scratch.name}"]
-    retrieved = new_retrieve(target_persona, focal_points, 50)
-    relationship = generate_summarize_agent_relationship(target_persona, init_persona, retrieved)
-    print ("-------- relationshopadsjfhkalsdjf", relationship)
-    last_chat = ""
-    for i in curr_chat[-4:]:
-      last_chat += ": ".join(i) + "\n"
-    if last_chat: 
-      focal_points = [f"{relationship}", 
-                      f"{init_persona.scratch.name} is {init_persona.scratch.act_description}", 
-                      last_chat]
-    else: 
-      focal_points = [f"{relationship}", 
-                      f"{init_persona.scratch.name} is {init_persona.scratch.act_description}"]
-    retrieved = new_retrieve(target_persona, focal_points, 15)
-    utt, end = generate_one_utterance(maze, target_persona, init_persona, retrieved, curr_chat)
-
+    retrieved = gather_chat_context(target_persona, init_persona, curr_chat)
+    utt, end = generate_one_utterance(maze, target_persona, init_persona,
+                                      retrieved, curr_chat)
     curr_chat += [[target_persona.scratch.name, utt]]
     if end:
       break
 
-  print ("July 23 PU")
-  for row in curr_chat: 
+  for row in curr_chat:
     print (row)
-  print ("July 23 FIN")
-
   return curr_chat
 
 

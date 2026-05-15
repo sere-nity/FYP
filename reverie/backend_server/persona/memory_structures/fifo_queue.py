@@ -21,9 +21,6 @@ searched on demand).
 The FIFO queue is *ambient*: like working context, it is rendered into every
 V4 cognitive prompt. It does not own or persist data — it is reconstructed
 each load from the a_mem reference.
-
-Chunk 1 scope: the recency-window view + prompt rendering. The cognitive
-loop does not consume it until Chunk 3.
 """
 
 

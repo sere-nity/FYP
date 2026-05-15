@@ -1,7 +1,7 @@
 """
 File: memory_tools.py
-Description: V4 (MemGPT / Letta port), Chunk 2 — the agent's memory tools and
-the JSON tool-loop driver.
+Description: V4 (MemGPT / Letta port) — the agent's memory tools and the JSON
+tool-loop driver.
 
 This module is the V4 mechanism. V1's cognitive functions make a single
 framework-orchestrated LLM call with retrieved memory baked in. V4 replaces
@@ -27,8 +27,8 @@ function-calling API — this keeps gpt-4.1-mini consistent across all five
 variants and is faithful to the MemGPT paper, which also parses function
 calls from the output string. See V4_PORT_PLAN.md.
 
-Chunk 2 scope: the tools, the dispatch, and run_tool_loop — all testable in
-isolation. Chunk 3 wires run_tool_loop into revise_identity.
+run_tool_loop is wired into four cognitive sites: revise_identity,
+run_reflect, generate_decide_to_talk, and agent_chat_v2.
 """
 import sys
 import json

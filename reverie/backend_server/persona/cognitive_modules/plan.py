@@ -309,11 +309,50 @@ def generate_convo_summary(persona, convo):
 
 
 def generate_decide_to_talk(init_persona, target_persona, retrieved):
-  result = run_gpt_prompt_decide_to_talk(init_persona, target_persona, retrieved)
+  """V4: agent-driven reactive chat decision.
+
+  V1 ran a single framework-orchestrated yes/no prompt over auto-retrieved
+  context. V4 runs a tool-loop — the agent may search its recall and archival
+  memory about the perceived agent before deciding whether to initiate a
+  conversation. The tool-loop's final result carries the answer. `retrieved`
+  is accepted for call-site compatibility but unused: the agent retrieves
+  whatever context it needs itself.
+  """
+  from persona.cognitive_modules.memory_tools import run_tool_loop
+
+  def _act_phrase(p):
+    desc = p.scratch.act_description or ""
+    if "(" in desc:
+      desc = desc.split("(")[-1][:-1]
+    if "waiting" in desc:
+      return f"{p.name} is {desc}"
+    if not p.scratch.planned_path:
+      return f"{p.name} is already {desc}"
+    return f"{p.name} is on the way to {desc}"
+
+  last_chat = init_persona.a_mem.get_last_chat(target_persona.name)
+  if last_chat:
+    last_chat_line = (f" You last spoke with {target_persona.name} on "
+                      f"{last_chat.created.strftime('%B %d at %H:%M')}, "
+                      f"about: {last_chat.description}")
+  else:
+    last_chat_line = f" You have not spoken with {target_persona.name} before."
+
+  task = (
+    f"Right now {_act_phrase(init_persona)}, and you see "
+    f"{target_persona.name} nearby — {_act_phrase(target_persona)}."
+    f"{last_chat_line}.\n"
+    f"Decide whether you would initiate a conversation with "
+    f"{target_persona.name} right now. Search your memory about "
+    f"{target_persona.name} first if it would inform the decision. Finish "
+    f"with your decision as the result — exactly \"yes\" or \"no\".")
+
+  result, _ = run_tool_loop(init_persona, task)
   if debug: print ("GNS FUNCTION: <generate_decide_to_talk>")
-  if result is None:
-    return False
-  return result[0] == "yes"
+  answer = str(result.get("result", "")).strip().lower()
+  # Default to "yes" unless the agent clearly declined — matches V1's
+  # fail-safe bias for this decision.
+  return not answer.startswith("no")
 
 
 def generate_decide_to_react(init_persona, target_persona, retrieved):
@@ -415,45 +454,47 @@ def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start
 ##############################################################################
 
 def revise_identity(persona, verbose=False):
-  """V4 (MemGPT / Letta port), Chunk 3 — agent-driven identity revision.
+  """Agent-driven identity revision at the start of a new day.
 
-  V1 ran new_retrieve + 4 fixed LLM calls (plan_note, thought_note,
-  new_currently, new_daily_req) and wrote scratch.currently +
-  scratch.daily_plan_req. V4 replaces all of that with a single agent-driven
-  tool-loop: the agent searches its recall/archival memory for important
-  recent events as it sees fit, then rewrites its `currently` and
-  `daily_plan_req` working-context blocks via core_memory_rewrite. Those
-  block edits write through to scratch (working_context is a view over it),
-  so the side effect is the same as V1's — only the locus of control moves
-  from framework to agent. This is the first cognitive site converted to
-  the V4 tool-loop.
+  V1 ran one new_retrieve plus four fixed LLM calls (plan_note, thought_note,
+  new_currently, new_daily_req) to rewrite scratch.currently and
+  scratch.daily_plan_req. V4 replaces that with an agent-driven tool-loop:
+  the agent searches its recall/archival memory for the events that should
+  shape today, then rewrites its `currently` and `daily_plan_req`
+  working-context blocks via core_memory_rewrite. Those edits write through
+  to scratch (working_context is a view over it), so the side effect matches
+  V1's — only the locus of control moves from framework to agent.
+
+  A search is required before any rewrite: at new-day start the ambient FIFO
+  window holds mostly overnight idle events, so working context alone is too
+  thin a basis for revising identity.
   """
   from persona.cognitive_modules.memory_tools import run_tool_loop
 
-  p_name = persona.scratch.name
   today = persona.scratch.curr_time.strftime('%A %B %d')
   yesterday = (persona.scratch.curr_time
                - datetime.timedelta(days=1)).strftime('%A %B %d')
 
   task = (
-    f"It is now {today}, the start of a new day. Reflect on how you have "
-    f"been and what is ahead, then revise your sense of who you are right "
-    f"now. Do two things:\n"
-    f"1. Rewrite your 'currently' block to your status for {today} — "
+    f"It is now {today}, the start of a new day. Revise your sense of who "
+    f"you are right now.\n"
+    f"FIRST, search your recall and archival memory for the important "
+    f"recent events and unfinished plans that should shape today — do not "
+    f"rewrite anything before you have searched at least once.\n"
+    f"THEN do two things:\n"
+    f"1. Rewrite your 'currently' block to your status for {today}, "
     f"reflecting your thoughts at the end of {yesterday}. Write it in the "
     f"third person, in the form 'Status: <new status>'. If there is any "
     f"scheduling information, be specific (date, time, location).\n"
     f"2. Rewrite your 'daily_plan_req' block with your broad-strokes plan "
     f"for {today} — a list of 4 to 6 items with times "
     f"(e.g. 'have lunch at 12:00 pm').\n"
-    f"Search your recall and archival memory for important recent events if "
-    f"that would help. Use core_memory_rewrite to update each block. Finish "
-    f"only once both blocks reflect the new day.")
+    f"Use core_memory_rewrite to update each block. Finish only once you "
+    f"have searched and both blocks reflect the new day.")
 
-  # max_rounds 6 (vs the default 4): revise_identity legitimately needs ~3
-  # rounds (rewrite currently, rewrite daily_plan_req, done); the extra slack
-  # absorbs an optional search or a self-corrected malformed call without
-  # hitting the forced cap.
+  # max_rounds 6 (vs the default 4): the loop legitimately needs ~3 rounds
+  # (search, rewrite currently, rewrite daily_plan_req); the extra slack
+  # absorbs a second search or a self-corrected malformed call.
   run_tool_loop(persona, task, max_rounds=6, verbose=verbose)
 
 
