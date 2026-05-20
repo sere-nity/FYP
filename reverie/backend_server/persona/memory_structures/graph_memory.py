@@ -447,30 +447,39 @@ class GraphMemory:
     # In Graphiti's CommunityNode, the LLM-generated content lives in
     # `name` (despite the name; see paper Section 2.3) and `summary` is
     # often empty — prefer name, fall back to summary.
+    # Pull a wider pool (top_n * 5) of candidates, then filter + rank in
+    # Python. Two-tier ranking: prefer multi-member communities first
+    # (more meaningful in dense data), then within a tier prefer longer
+    # content (better signal in sparse data where everything is a
+    # singleton). Drop short meta-fail summaries and any text containing
+    # the LLM's "I have nothing to say" templates.
     records, _, _ = await self._graphiti.driver.execute_query(
-        "MATCH (c:Community {group_id: $g})-[:HAS_MEMBER]->(m) "
+        "MATCH (c:Community {group_id: $g}) "
+        "OPTIONAL MATCH (c)-[:HAS_MEMBER]->(m) "
         "WITH c, count(m) AS members "
-        "ORDER BY members DESC LIMIT $n "
+        "ORDER BY members DESC LIMIT $pool "
         "RETURN c.name AS name, c.summary AS summary, members",
-        g=sanitized_group_id, n=top_n)
+        g=sanitized_group_id, pool=top_n * 5)
     if not records:
       return ""
-    lines = []
+    candidates = []
     for r in records:
       name = (r.get('name', '') or '').strip()
       summary = (r.get('summary', '') or '').strip()
-      # Skip the empty-summary meta-text fail-mode.
       content = summary or name
-      # Graphiti's per-community LLM summariser falls through to short
-      # meta-statements ("The summary is empty...", "No content provided",
-      # "The summary area is currently empty...") when a cluster is too
-      # sparse to summarise meaningfully. They're always under ~80 chars;
-      # real content runs longer. Length floor is more robust than trying
-      # to keyword-match every LLM variant.
-      if not content or len(content) < 80:
+      if not content or len(content) < 100:
         continue
-      lines.append(f"- {content}")
-    return "\n".join(lines)
+      low = content.lower()
+      if any(p in low for p in (
+          'is empty', 'no information', 'no content', 'no summary',
+          'contains no', 'without content', 'empty and', 'currently empty')):
+        continue
+      members = r.get('members', 0) or 0
+      candidates.append((members, len(content), content))
+    if not candidates:
+      return ""
+    candidates.sort(key=lambda c: (-c[0], -c[1]))
+    return "\n".join(f"- {c[2]}" for c in candidates[:top_n])
 
   # ── retrieval (Chunk 3) ─────────────────────────────────────────────────
 
