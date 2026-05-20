@@ -44,6 +44,11 @@ class Scratch:
     self.currently = None
     self.lifestyle = None
     self.living_area = None
+    # V5: cached top-community summary for this persona, refreshed by
+    # revise_identity at each new-day boundary. Rendered as an ambient
+    # "Social context" tail in get_str_iss so every prompt sees the
+    # graph's high-level view of this agent's social/topical world.
+    self.community_summary = ""
 
     # REFLECTION VARIABLES
     self.concept_forget = 100
@@ -183,6 +188,8 @@ class Scratch:
       self.currently = scratch_load["currently"]
       self.lifestyle = scratch_load["lifestyle"]
       self.living_area = scratch_load["living_area"]
+      # V5: graceful load, V1/V2/V3/V4 sims won't have this key.
+      self.community_summary = scratch_load.get("community_summary", "")
 
       self.concept_forget = scratch_load["concept_forget"]
       self.daily_reflection_time = scratch_load["daily_reflection_time"]
@@ -261,6 +268,7 @@ class Scratch:
     scratch["currently"] = self.currently
     scratch["lifestyle"] = self.lifestyle
     scratch["living_area"] = self.living_area
+    scratch["community_summary"] = self.community_summary  # V5
 
     scratch["concept_forget"] = self.concept_forget
     scratch["daily_reflection_time"] = self.daily_reflection_time
@@ -411,6 +419,12 @@ class Scratch:
     commonset += f"Lifestyle: {self.lifestyle}\n"
     commonset += f"Daily plan requirement: {self.daily_plan_req}\n"
     commonset += f"Current Date: {self.curr_time.strftime('%A %B %d')}\n"
+    # V5: append graph-derived social context (top communities) when
+    # available. Refreshed once per sim-day by revise_identity; empty
+    # string before the first new-day build, so V1 baseline behavior
+    # is recovered automatically.
+    if self.community_summary:
+      commonset += f"Social context:\n{self.community_summary}\n"
     return commonset
 
 

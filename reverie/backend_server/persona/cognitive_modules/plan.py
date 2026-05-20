@@ -468,7 +468,7 @@ def revise_identity(persona):
 
   # V5: at the new-day boundary, snapshot the rewritten fact-like scratch
   # fields into the graph as a JSON episode. This is where Graphiti's
-  # bi-temporal edge invalidation does its real work — yesterday's
+  # bi-temporal edge invalidation does its real work, yesterday's
   # "Klaus is researching gentrification" fact gets t_invalid set when
   # today's contradicting "Klaus is presenting at the workshop" arrives.
   gm = getattr(persona, 'graph_memory', None)
@@ -477,6 +477,11 @@ def revise_identity(persona):
                               {'currently': new_currently,
                                'daily_plan_req': new_daily_req},
                               persona.scratch.curr_time)
+    # V5 Chunk 4: trigger a one-per-day global community rebuild (no-op for
+    # the 2nd...25th persona today), then cache this persona's summary on
+    # scratch so get_str_iss can render it as an ambient social-context tail.
+    gm.maybe_build_communities(persona.scratch.curr_time)
+    persona.scratch.community_summary = gm.get_community_summary(persona.name)
 
 
 def _long_term_planning(persona, new_day):

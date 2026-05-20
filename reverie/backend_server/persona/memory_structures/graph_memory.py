@@ -107,6 +107,12 @@ class GraphMemory:
     # miss recently-inserted rows until the indices are rebuilt over
     # current contents. ensure_fts_fresh() lazily rebuilds when needed.
     self._fts_dirty: bool = False
+    # Tracks the sim-date of the last community rebuild. Kuzu's
+    # remove_communities is unscoped (wipes ALL communities every call),
+    # so per-persona builds would clobber each other; we coordinate via
+    # this flag so the first revise_identity of each sim-day fires a single
+    # global rebuild over all persona partitions.
+    self._last_community_build_date = None  # type: ignore
 
     # Idempotent — Kuzu's range-index list is empty, only FTS indices get
     # built; safe to re-run on an existing DB.
@@ -351,6 +357,81 @@ class GraphMemory:
         source=source_enum,
         group_id=sanitized_group_id,
     )
+
+  # ── communities (Chunk 4) ───────────────────────────────────────────────
+
+  def maybe_build_communities(self, when):
+    """Trigger a global community rebuild if we haven't already today.
+
+    Called from each persona's revise_identity at the new-day boundary;
+    the first call of each sim-day actually rebuilds, the rest are no-ops.
+    A single global rebuild is required because Kuzu's remove_communities
+    is unscoped: per-group_id builds would clobber every other group's
+    communities."""
+    if when is None:
+      return False
+    day = when.date() if hasattr(when, 'date') else when
+    if day == self._last_community_build_date:
+      return False
+    self._last_community_build_date = day
+    try:
+      self._run(self._do_build_communities())
+    except Exception as e:
+      print(f"V5 maybe_build_communities warn: {e}", flush=True)
+      return False
+    return True
+
+  async def _do_build_communities(self):
+    group_ids = [_group_id(n) for n in sorted(self._persona_names)]
+    if not group_ids:
+      return
+    # Same _database workaround as ingestion.
+    self._graphiti.driver._database = group_ids[0]
+    await self._graphiti.build_communities(group_ids=group_ids)
+
+  def get_community_summary(self, group_id: str, top_n: int = 3) -> str:
+    """Return a short rendered summary of this persona's top communities,
+    suitable for inclusion as an ambient ISS tail. Empty string if no
+    communities have been built yet (early sim, or first day before
+    revise_identity runs)."""
+    try:
+      return self._run(self._get_community_summary(_group_id(group_id), top_n))
+    except Exception as e:
+      print(f"V5 get_community_summary warn: {e}", flush=True)
+      return ""
+
+  async def _get_community_summary(self, sanitized_group_id, top_n):
+    # Order by member count so singleton/empty communities drop off the
+    # top-N. Graphiti's per-community summarisation tends to produce
+    # meaningless meta-text ("The summary is empty...") for clusters with
+    # one or two members; the populous ones carry the real signal.
+    # In Graphiti's CommunityNode, the LLM-generated content lives in
+    # `name` (despite the name; see paper Section 2.3) and `summary` is
+    # often empty — prefer name, fall back to summary.
+    records, _, _ = await self._graphiti.driver.execute_query(
+        "MATCH (c:Community {group_id: $g})-[:HAS_MEMBER]->(m) "
+        "WITH c, count(m) AS members "
+        "ORDER BY members DESC LIMIT $n "
+        "RETURN c.name AS name, c.summary AS summary, members",
+        g=sanitized_group_id, n=top_n)
+    if not records:
+      return ""
+    lines = []
+    for r in records:
+      name = (r.get('name', '') or '').strip()
+      summary = (r.get('summary', '') or '').strip()
+      # Skip the empty-summary meta-text fail-mode.
+      content = summary or name
+      # Graphiti's per-community LLM summariser falls through to short
+      # meta-statements ("The summary is empty...", "No content provided",
+      # "The summary area is currently empty...") when a cluster is too
+      # sparse to summarise meaningfully. They're always under ~80 chars;
+      # real content runs longer. Length floor is more robust than trying
+      # to keyword-match every LLM variant.
+      if not content or len(content) < 80:
+        continue
+      lines.append(f"- {content}")
+    return "\n".join(lines)
 
   # ── retrieval (Chunk 3) ─────────────────────────────────────────────────
 
