@@ -345,32 +345,32 @@ class GraphMemory:
   async def _add_episode(self, sanitized_group_id, name, body, when, source):
     """Dispatch to graphiti.add_episode with the right EpisodeType.
 
-    Uses update_communities=True so each newly-extracted entity gets
-    dynamically attached to a neighboring community with its summary
-    updated, per Zep paper Section 2.3. Bootstraps the community structure
-    on the first non-event ingestion (dynamic extension has nothing to
-    extend until at least one community exists).
+    Uses update_communities=True for Zep-paper-faithful dynamic community
+    extension: each newly-extracted entity gets attached to a neighboring
+    community via single-step label propagation, and the community summary
+    is updated. This only works with our local patch to graphiti-core
+    0.29.0's tuple-unpack bug (see PR #1421 / issue #1396); without that
+    patch, the call fails on any episode whose extracted-entity count is
+    not exactly 2.
 
-    Workaround for graphiti-core 0.29.0 x Kuzu: add_episode reads
+    Bootstraps the community structure on the first non-event ingestion
+    so dynamic extension has something to extend (label propagation needs
+    pre-existing communities).
+
+    Workaround for the same library: add_episode reads
     self.driver._database to decide whether to clone the driver into a
-    different physical database for the given group_id (which is how
-    Neo4j multi-database works). Kuzu is single-DB and its driver doesn't
-    even set _database. Pre-setting _database to the group_id makes the
-    equality check pass without triggering the cloning path."""
+    different physical database for the given group_id (Neo4j multi-DB
+    pattern). Kuzu is single-DB and KuzuDriver doesn't set _database.
+    Pre-setting it makes the equality check pass without cloning."""
     from graphiti_core.nodes import EpisodeType
     source_enum = {'message': EpisodeType.message,
                    'text':    EpisodeType.text,
                    'json':    EpisodeType.json}[source]
     self._graphiti.driver._database = sanitized_group_id
 
-    # One-shot bootstrap so dynamic extension has communities to extend.
-    if not self._bootstrap_communities_built:
-      try:
-        await self._do_build_communities()
-        self._bootstrap_communities_built = True
-      except Exception as e:
-        print(f"V5 community bootstrap warn: {e}", flush=True)
-
+    # Ingest the episode FIRST — entities + facts must land in the graph
+    # before bootstrap, otherwise label-propagation only sees the
+    # pre-registered cast and produces sparse meta-fail communities.
     await self._graphiti.add_episode(
         name=name,
         episode_body=body,
@@ -380,6 +380,21 @@ class GraphMemory:
         group_id=sanitized_group_id,
         update_communities=True,
     )
+
+    # One-shot bootstrap: now that the first non-event episode has landed,
+    # label propagation has enough graph signal to form a meaningful
+    # community structure.
+    if not self._bootstrap_communities_built:
+      try:
+        await self._do_build_communities()
+        self._bootstrap_communities_built = True
+        # Stamp the date so maybe_build_communities doesn't fire a
+        # redundant same-day rebuild after this bootstrap.
+        bootstrap_day = when.date() if hasattr(when, 'date') else None
+        if bootstrap_day is not None:
+          self._last_community_build_date = bootstrap_day
+      except Exception as e:
+        print(f"V5 community bootstrap warn: {e}", flush=True)
 
   # ── communities (Chunk 4) ───────────────────────────────────────────────
 
