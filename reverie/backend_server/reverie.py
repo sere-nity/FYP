@@ -39,6 +39,7 @@ from global_methods import *
 from utils import *
 from maze import *
 from persona.persona import *
+from persona.memory_structures.graph_memory import GraphMemory
 from persona.prompt_template.gpt_structure import get_token_summary, save_token_log
 
 ##############################################################################
@@ -138,7 +139,18 @@ class ReverieServer:
       self.maze.tiles[p_y][p_x]["events"].add(curr_persona.scratch
                                               .get_curr_event_and_desc())
 
-    # REVERIE SETTINGS PARAMETERS:  
+    # V5: per-sim knowledge-graph memory, backed by an embedded Kuzu DB at
+    # {sim_folder}/graph.kuzu/. Pre-register the cast (self + others +
+    # sector locations) once per persona partition the first time the sim
+    # is opened; forks of an existing V5 sim inherit the graph and skip
+    # pre-registration.
+    graph_path = f"{sim_folder}/graph.kuzu"
+    needs_pre_register = not os.path.exists(graph_path)
+    self.graph_memory = GraphMemory(sim_folder)
+    if needs_pre_register:
+      self.graph_memory.pre_register_personas(self.personas)
+
+    # REVERIE SETTINGS PARAMETERS:
     # <server_sleep> denotes the amount of time that our while loop rests each
     # cycle; this is to not kill our machine. 
     self.server_sleep = 0.1
@@ -507,6 +519,8 @@ class ReverieServer:
           self.save()
           get_token_summary()
           save_token_log(f"{fs_storage}/{self.sim_code}/token_log.json")
+          try: self.graph_memory.close()
+          except Exception as e: print(f"graph_memory.close warning: {e}")
           break
 
         elif sim_command.lower() == "start path tester mode": 
@@ -516,12 +530,14 @@ class ReverieServer:
           shutil.rmtree(sim_folder) 
           self.start_path_tester_server()
 
-        elif sim_command.lower() == "exit": 
+        elif sim_command.lower() == "exit":
           # Finishes the simulation environment but does not save the progress
-          # and erases all saved data from current simulation. 
-          # Example: exit 
-          shutil.rmtree(sim_folder) 
-          break 
+          # and erases all saved data from current simulation.
+          # Example: exit
+          try: self.graph_memory.close()
+          except Exception as e: print(f"graph_memory.close warning: {e}")
+          shutil.rmtree(sim_folder)
+          break
 
         elif sim_command.lower() == "save": 
           # Saves the current simulation progress. 

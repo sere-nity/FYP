@@ -66,3 +66,5 @@ wsproto==1.2.0
 yarl==1.8.2
 yellowbrick==1.5
 zipp==3.6.0
+graphiti-core>=0.29.0
+kuzu>=0.11.3
