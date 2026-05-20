@@ -113,6 +113,13 @@ class GraphMemory:
     # this flag so the first revise_identity of each sim-day fires a single
     # global rebuild over all persona partitions.
     self._last_community_build_date = None  # type: ignore
+    # Bootstrap flag: the dynamic community-extension on add_episode
+    # (update_communities=True) only EXTENDS existing communities. Before
+    # any communities exist, dynamic extension has nothing to attach to,
+    # so the first non-event ingestion triggers a one-shot build to seed
+    # the structure. After that, dynamic extension takes over and midnight
+    # rebuilds correct accumulated divergence.
+    self._bootstrap_communities_built: bool = False
 
     # Idempotent — Kuzu's range-index list is empty, only FTS indices get
     # built; safe to re-run on an existing DB.
@@ -338,6 +345,12 @@ class GraphMemory:
   async def _add_episode(self, sanitized_group_id, name, body, when, source):
     """Dispatch to graphiti.add_episode with the right EpisodeType.
 
+    Uses update_communities=True so each newly-extracted entity gets
+    dynamically attached to a neighboring community with its summary
+    updated, per Zep paper Section 2.3. Bootstraps the community structure
+    on the first non-event ingestion (dynamic extension has nothing to
+    extend until at least one community exists).
+
     Workaround for graphiti-core 0.29.0 x Kuzu: add_episode reads
     self.driver._database to decide whether to clone the driver into a
     different physical database for the given group_id (which is how
@@ -349,6 +362,15 @@ class GraphMemory:
                    'text':    EpisodeType.text,
                    'json':    EpisodeType.json}[source]
     self._graphiti.driver._database = sanitized_group_id
+
+    # One-shot bootstrap so dynamic extension has communities to extend.
+    if not self._bootstrap_communities_built:
+      try:
+        await self._do_build_communities()
+        self._bootstrap_communities_built = True
+      except Exception as e:
+        print(f"V5 community bootstrap warn: {e}", flush=True)
+
     await self._graphiti.add_episode(
         name=name,
         episode_body=body,
@@ -356,6 +378,7 @@ class GraphMemory:
         reference_time=when,
         source=source_enum,
         group_id=sanitized_group_id,
+        update_communities=True,
     )
 
   # ── communities (Chunk 4) ───────────────────────────────────────────────
@@ -376,6 +399,7 @@ class GraphMemory:
     self._last_community_build_date = day
     try:
       self._run(self._do_build_communities())
+      self._bootstrap_communities_built = True
     except Exception as e:
       print(f"V5 maybe_build_communities warn: {e}", flush=True)
       return False

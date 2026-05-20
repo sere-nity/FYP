@@ -208,8 +208,22 @@ class Persona:
         writing her next novel (editing her novel) 
         @ double studio:double studio:common room:sofa
     """
-    # Updating persona's scratch memory with <curr_tile>. 
+    # Updating persona's scratch memory with <curr_tile>.
     self.scratch.curr_tile = curr_tile
+
+    # V5: refresh cached community summary at the top of each move so all
+    # cognitive functions in this step (and every get_str_iss call) see
+    # the latest graph-derived ambient context. The query is a cheap
+    # Cypher read against the Community table — no LLM, no rebuild.
+    # Communities themselves update incrementally on each add_episode via
+    # update_communities=True; this just re-reads the top-N for this agent.
+    if self.graph_memory is not None:
+      try:
+        self.scratch.community_summary = (
+            self.graph_memory.get_community_summary(self.name))
+      except Exception as e:
+        print(f"V5 community_summary refresh warn [{self.name}]: {e}",
+              flush=True)
 
     # We figure out whether the persona started a new day, and if it is a new
     # day, whether it is the very first day of the simulation. This is 
