@@ -149,6 +149,13 @@ class ReverieServer:
     self.graph_memory = GraphMemory(sim_folder)
     if needs_pre_register:
       self.graph_memory.pre_register_personas(self.personas)
+    self.graph_memory.set_persona_names(self.personas.keys())
+    # Propagate the GraphMemory ref to each persona so the event/thought
+    # write hooks in AssociativeMemory and the chat-end / revise_identity
+    # hooks reach the same shared graph.
+    for p in self.personas.values():
+      p.graph_memory = self.graph_memory
+      p.a_mem.graph_memory = self.graph_memory
 
     # REVERIE SETTINGS PARAMETERS:
     # <server_sleep> denotes the amount of time that our while loop rests each

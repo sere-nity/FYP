@@ -193,10 +193,17 @@ class AssociativeMemory:
 
     self.embeddings[embedding_pair[0]] = embedding_pair[1]
 
+    # V5: forward the event to the knowledge graph if wired up. The
+    # GraphMemory ref + persona_name are set by ReverieServer post-init;
+    # the filter (subject in personas, not idle) lives in GraphMemory.
+    gm = getattr(self, 'graph_memory', None)
+    if gm is not None:
+      gm.ingest_event(getattr(self, 'persona_name', ''), node)
+
     return node
 
 
-  def add_thought(self, created, expiration, s, p, o, 
+  def add_thought(self, created, expiration, s, p, o,
                         description, keywords, poignancy, 
                         embedding_pair, filling):
     # Setting up the node ID and counts.
@@ -237,10 +244,15 @@ class AssociativeMemory:
 
     self.embeddings[embedding_pair[0]] = embedding_pair[1]
 
+    # V5: forward the thought to the graph (full extraction via add_episode).
+    gm = getattr(self, 'graph_memory', None)
+    if gm is not None:
+      gm.ingest_thought(getattr(self, 'persona_name', ''), node)
+
     return node
 
 
-  def add_chat(self, created, expiration, s, p, o, 
+  def add_chat(self, created, expiration, s, p, o,
                      description, keywords, poignancy, 
                      embedding_pair, filling): 
     # Setting up the node ID and counts.

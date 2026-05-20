@@ -30,8 +30,17 @@ from datetime import datetime, timezone
 _V5_NAMESPACE = uuid.UUID('5ee01000-5e01-5e01-5e01-5e01000005e0')
 
 
+def _group_id(persona_name: str) -> str:
+  """Graphiti restricts group_id to [A-Za-z0-9_-] (see helpers.validate_group_id).
+  V1 persona names contain spaces ("Klaus Mueller"), so sanitize every name
+  used as a group_id. Underscore is a 1-to-1 mapping that keeps names readable
+  and avoids collisions in practice."""
+  return ''.join(c if c.isalnum() or c in '_-' else '_' for c in persona_name)
+
+
 def _v5_uuid(group_id: str, name: str) -> str:
-  """Deterministic UUID for an entity in a persona's graph partition."""
+  """Deterministic UUID for an entity in a persona's graph partition.
+  `group_id` is expected to be already-sanitized (call _group_id first)."""
   return str(uuid.uuid5(_V5_NAMESPACE, f"{group_id}/{name}"))
 
 
@@ -41,7 +50,7 @@ def _extract_sector_locations(s_mem_tree: dict) -> list[str]:
   places ("Hobbs Cafe", "Oak Hill College"); arenas and game objects are
   too fine-grained for the social graph."""
   sectors: list[str] = []
-  for world, world_sectors in s_mem_tree.items():
+  for _, world_sectors in s_mem_tree.items():
     if not isinstance(world_sectors, dict):
       continue
     for sector_name in world_sectors.keys():
@@ -89,6 +98,15 @@ class GraphMemory:
         llm_client=OpenAIClient(),
         embedder=OpenAIEmbedder(),
     )
+    # Filter set for ingest_event; populated by pre_register_personas or
+    # set_persona_names (the latter is for the V5-to-V5-fork case where
+    # the graph is inherited and pre_register doesn't run).
+    self._persona_names: set[str] = set()
+    # FTS dirty flag — set by any ingestion, cleared by rebuild. Kuzu
+    # 0.11.3 file-backed FTS is not incremental, so search results would
+    # miss recently-inserted rows until the indices are rebuilt over
+    # current contents. ensure_fts_fresh() lazily rebuilds when needed.
+    self._fts_dirty: bool = False
 
     # Idempotent — Kuzu's range-index list is empty, only FTS indices get
     # built; safe to re-run on an existing DB.
@@ -111,11 +129,8 @@ class GraphMemory:
     """Drop and recreate the 4 FTS indices over current table contents.
 
     Kuzu 0.11.3 file-backed FTS doesn't auto-refresh — an index only sees
-    rows that were present at creation time. Callers must invoke this
-    after any content insertion they want to be searchable: at the end of
-    pre_register_personas (Chunk 1) and after each ingestion batch
-    (Chunk 2 onwards).
-    """
+    rows present at creation time. Most callers should use ensure_fts_fresh()
+    instead, which only rebuilds when the dirty flag is set."""
     async def _do():
       for table, name, fields in self._FTS_INDICES:
         fields_lit = "[" + ", ".join(f"'{f}'" for f in fields) + "]"
@@ -129,6 +144,14 @@ class GraphMemory:
         await self._graphiti.driver.execute_query(
             f"CALL CREATE_FTS_INDEX('{table}', '{name}', {fields_lit})")
     self._run(_do())
+    self._fts_dirty = False
+
+  def ensure_fts_fresh(self):
+    """Rebuild FTS indices only if something has been ingested since the
+    last rebuild. Call this before any search that needs to see recent
+    ingestions; cheap no-op when nothing has changed."""
+    if self._fts_dirty:
+      self.rebuild_fts_indices()
 
   # ── async/sync bridge ────────────────────────────────────────────────────
 
@@ -152,6 +175,7 @@ class GraphMemory:
     fields don't leak across agents during retrieval."""
     if not personas:
       return
+    self._persona_names = set(personas.keys())
 
     sector_names = _extract_sector_locations(
         next(iter(personas.values())).s_mem.tree)
@@ -160,7 +184,7 @@ class GraphMemory:
 
     nodes_to_save = []
     for owner_name, owner in personas.items():
-      group_id = owner_name
+      group_id = _group_id(owner_name)
       s = owner.scratch
       self_summary = (f"{s.age}-year-old. Innate traits: {s.innate}. "
                       f"Learned traits: {s.learned}")
@@ -201,6 +225,133 @@ class GraphMemory:
     for n in nodes:
       await n.save(self._graphiti.driver)
 
+  # ── ingestion (Chunk 2) ─────────────────────────────────────────────────
+
+  def set_persona_names(self, names):
+    """Tell GraphMemory which names count as 'a persona' for the event
+    ingestion filter. ReverieServer calls this whether the graph is fresh
+    or inherited, so the filter always knows the cast."""
+    self._persona_names = set(names)
+
+
+  def ingest_event(self, group_id: str, event_node) -> bool:
+    """Ingest one perceived event as a self-loop fact-edge in `group_id`'s
+    partition. Filter: subject must be a pre-registered persona AND the
+    event mustn't be the mechanical "X is idle" pattern.
+
+    Why self-loop: V1 events have shape (agent, is, free-text-activity);
+    there is no second entity. We register the agent as both source and
+    target and let the fact field carry the description — fully searchable
+    via FTS (`edge_name_and_fact` index) + fact_embedding (cosine) +
+    valid_at (temporal), but graphically degenerate.
+
+    Returns True if the event was ingested, False if it was filtered out.
+    """
+    subj = getattr(event_node, 'subject', None)
+    if subj not in self._persona_names:
+      return False
+    if 'idle' in (getattr(event_node, 'embedding_key', '') or ''):
+      return False
+    try:
+      self._run(self._add_event_triplet(_group_id(group_id), event_node))
+    except Exception as e:
+      print(f"V5 ingest_event error [{group_id}]: {e}", flush=True)
+      return False
+    self._fts_dirty = True
+    return True
+
+  async def _add_event_triplet(self, sanitized_group_id: str, event_node):
+    from graphiti_core.edges import EntityEdge
+    from graphiti_core.nodes import EntityNode
+
+    src_uuid = _v5_uuid(sanitized_group_id, event_node.subject)
+    src = await EntityNode.get_by_uuid(self._graphiti.driver, src_uuid)
+    when = getattr(event_node, 'created', None) or datetime.now(timezone.utc)
+    edge = EntityEdge(
+        source_node_uuid=src_uuid,
+        target_node_uuid=src_uuid,                       # self-loop
+        name=getattr(event_node, 'predicate', None) or 'is',
+        fact=getattr(event_node, 'description', None)
+             or getattr(event_node, 'embedding_key', '') or '',
+        group_id=sanitized_group_id,
+        created_at=when,
+        valid_at=when,
+    )
+    await self._graphiti.add_triplet(src, edge, src)
+
+  def ingest_thought(self, group_id: str, thought_node):
+    """Ingest a thought/reflection as a text episode. Graphiti's extraction
+    pulls entities/facts from the description and links them into the graph.
+    Unconditional — every thought is meaningful enough to ingest."""
+    desc = (getattr(thought_node, 'description', None)
+            or getattr(thought_node, 'embedding_key', '') or '')
+    if not desc:
+      return False
+    when = getattr(thought_node, 'created', None) or datetime.now(timezone.utc)
+    try:
+      self._run(self._add_episode(_group_id(group_id), 'thought', desc, when, 'text'))
+    except Exception as e:
+      print(f"V5 ingest_thought error [{group_id}]: {e}", flush=True)
+      return False
+    self._fts_dirty = True
+    return True
+
+  def ingest_chat(self, group_id: str, transcript: str, when: datetime):
+    """Ingest a completed conversation transcript as a message episode.
+    Graphiti's extraction earns its cost here — chats are dense, conversational,
+    and entity/fact-rich. Called on chat-end, once per conversation per agent."""
+    if not transcript:
+      return False
+    try:
+      self._run(self._add_episode(_group_id(group_id), 'chat',
+                                   transcript, when, 'message'))
+    except Exception as e:
+      print(f"V5 ingest_chat error [{group_id}]: {e}", flush=True)
+      return False
+    self._fts_dirty = True
+    return True
+
+  def ingest_scratch_rewrite(self, group_id: str, fields: dict, when: datetime):
+    """Ingest a scratch-rewrite (currently / daily_plan_req / etc.) as a JSON
+    episode at a new-day boundary. This is where Graphiti's bi-temporal edge
+    invalidation does its real work — yesterday's identity facts get t_invalid
+    set when today's contradict them."""
+    if not fields:
+      return False
+    import json
+    body = json.dumps(fields)
+    try:
+      self._run(self._add_episode(_group_id(group_id), 'scratch_rewrite',
+                                   body, when, 'json'))
+    except Exception as e:
+      print(f"V5 ingest_scratch_rewrite error [{group_id}]: {e}", flush=True)
+      return False
+    self._fts_dirty = True
+    return True
+
+  async def _add_episode(self, sanitized_group_id, name, body, when, source):
+    """Dispatch to graphiti.add_episode with the right EpisodeType.
+
+    Workaround for graphiti-core 0.29.0 x Kuzu: add_episode reads
+    self.driver._database to decide whether to clone the driver into a
+    different physical database for the given group_id (which is how
+    Neo4j multi-database works). Kuzu is single-DB and its driver doesn't
+    even set _database. Pre-setting _database to the group_id makes the
+    equality check pass without triggering the cloning path."""
+    from graphiti_core.nodes import EpisodeType
+    source_enum = {'message': EpisodeType.message,
+                   'text':    EpisodeType.text,
+                   'json':    EpisodeType.json}[source]
+    self._graphiti.driver._database = sanitized_group_id
+    await self._graphiti.add_episode(
+        name=name,
+        episode_body=body,
+        source_description=f'V5 ingestion ({source})',
+        reference_time=when,
+        source=source_enum,
+        group_id=sanitized_group_id,
+    )
+
   # ── diagnostics ─────────────────────────────────────────────────────────
 
   def count_entities(self, group_id: str | None = None) -> int:
@@ -213,8 +364,9 @@ class GraphMemory:
       query = "MATCH (n:Entity) RETURN count(n) AS c"
       params: dict = {}
     else:
+      # Accept raw persona names; sanitize the same way ingestion does.
       query = "MATCH (n:Entity {group_id: $gid}) RETURN count(n) AS c"
-      params = {'gid': group_id}
+      params = {'gid': _group_id(group_id)}
     records, _, _ = await self._graphiti.driver.execute_query(query, **params)
     return int(records[0]['c']) if records else 0
 

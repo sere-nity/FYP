@@ -466,8 +466,20 @@ def revise_identity(persona):
   print ("WE ARE HERE!!!", new_daily_req)
   persona.scratch.daily_plan_req = new_daily_req
 
+  # V5: at the new-day boundary, snapshot the rewritten fact-like scratch
+  # fields into the graph as a JSON episode. This is where Graphiti's
+  # bi-temporal edge invalidation does its real work — yesterday's
+  # "Klaus is researching gentrification" fact gets t_invalid set when
+  # today's contradicting "Klaus is presenting at the workshop" arrives.
+  gm = getattr(persona, 'graph_memory', None)
+  if gm is not None:
+    gm.ingest_scratch_rewrite(persona.name,
+                              {'currently': new_currently,
+                               'daily_plan_req': new_daily_req},
+                              persona.scratch.curr_time)
 
-def _long_term_planning(persona, new_day): 
+
+def _long_term_planning(persona, new_day):
   """
   Formulates the persona's daily long-term plan if it is the start of a new 
   day. This basically has two components: first, we create the wake-up hour, 

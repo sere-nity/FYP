@@ -40,10 +40,17 @@ class Persona:
     # <s_mem> is the persona's spatial memory. 
     f_s_mem_saved = f"{folder_mem_saved}/bootstrap_memory/spatial_memory.json"
     self.s_mem = MemoryTree(f_s_mem_saved)
-    # <s_mem> is the persona's associative memory. 
+    # <s_mem> is the persona's associative memory.
     f_a_mem_saved = f"{folder_mem_saved}/bootstrap_memory/associative_memory"
     self.a_mem = AssociativeMemory(f_a_mem_saved)
-    # <scratch> is the persona's scratch (short term memory) space. 
+    # V5: hooks for the knowledge-graph layer. `persona_name` identifies
+    # which group_id event/thought ingestions belong to; `graph_memory`
+    # is the shared GraphMemory ref (set by ReverieServer after the
+    # GraphMemory is constructed). Both stay no-op when graph_memory is None.
+    self.a_mem.persona_name = name
+    self.a_mem.graph_memory = None
+    self.graph_memory = None
+    # <scratch> is the persona's scratch (short term memory) space.
     scratch_saved = f"{folder_mem_saved}/bootstrap_memory/scratch.json"
     self.scratch = Scratch(scratch_saved)
 

@@ -198,9 +198,17 @@ def reflect(persona):
     if persona.scratch.curr_time + datetime.timedelta(0,10) == persona.scratch.chatting_end_time: 
       # print ("KABOOOOOMMMMMMM")
       all_utt = ""
-      if persona.scratch.chat: 
-        for row in persona.scratch.chat:  
+      if persona.scratch.chat:
+        for row in persona.scratch.chat:
           all_utt += f"{row[0]}: {row[1]}\n"
+
+      # V5: ingest the completed transcript into the knowledge graph. Each
+      # chat-end fires for both participants (their chatting_end_time aligns),
+      # so this lands the conversation in BOTH agents' partitions — each
+      # with their own subjective entity-extraction view.
+      gm = getattr(persona, 'graph_memory', None)
+      if gm is not None and all_utt:
+        gm.ingest_chat(persona.name, all_utt, persona.scratch.curr_time)
 
       # planning_thought = generate_planning_thought_on_convo(persona, all_utt)
       # print ("init planning: aosdhfpaoisdh90m     ::", f"For {persona.scratch.name}'s planning: {planning_thought}")
