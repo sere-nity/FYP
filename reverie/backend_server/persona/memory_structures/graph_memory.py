@@ -24,6 +24,13 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
+# Module-level lock for FTS rebuild. Required because ReverieServer's
+# ThreadPoolExecutor (max_workers=8) runs up to 8 persona.move() calls
+# in parallel; each can trigger ensure_fts_fresh, and without coordination
+# two threads can both see _fts_dirty=True and race into rebuild_fts_indices,
+# causing CREATE_FTS_INDEX to fail with "already exists" on the loser.
+_FTS_REBUILD_LOCK = threading.Lock()
+
 
 # Deterministic UUID5 namespace for V5 entities. Stable across runs so the
 # same (group_id, name) always resolves to the same Kuzu UUID.
@@ -154,17 +161,31 @@ class GraphMemory:
               f"CALL DROP_FTS_INDEX('{table}', '{name}')")
         except Exception:
           pass
-        await self._graphiti.driver.execute_query(
-            f"CALL CREATE_FTS_INDEX('{table}', '{name}', {fields_lit})")
+        # CREATE made idempotent too: under concurrent rebuild attempts
+        # (which the lock above should prevent, but belt-and-braces) the
+        # loser's CREATE would fail with "already exists" otherwise.
+        try:
+          await self._graphiti.driver.execute_query(
+              f"CALL CREATE_FTS_INDEX('{table}', '{name}', {fields_lit})")
+        except Exception as e:
+          if 'already exists' not in str(e).lower():
+            raise
     self._run(_do())
     self._fts_dirty = False
 
   def ensure_fts_fresh(self):
     """Rebuild FTS indices only if something has been ingested since the
     last rebuild. Call this before any search that needs to see recent
-    ingestions; cheap no-op when nothing has changed."""
-    if self._fts_dirty:
-      self.rebuild_fts_indices()
+    ingestions; cheap no-op when nothing has changed.
+
+    Lock-guarded: with ThreadPoolExecutor running 8 personas' move() in
+    parallel, two threads can both observe _fts_dirty=True and race into
+    rebuild_fts_indices, causing CREATE_FTS_INDEX("already exists") on
+    the loser. The lock serialises the dirty check + rebuild so only the
+    first thread rebuilds; the rest see the just-cleared flag and skip."""
+    with _FTS_REBUILD_LOCK:
+      if self._fts_dirty:
+        self.rebuild_fts_indices()
 
   # ── async/sync bridge ────────────────────────────────────────────────────
 
