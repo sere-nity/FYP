@@ -93,6 +93,42 @@ class GraphMemory:
     # Idempotent — Kuzu's range-index list is empty, only FTS indices get
     # built; safe to re-run on an existing DB.
     self._run(self._graphiti.build_indices_and_constraints())
+    # Note: FTS indices are NOT built here. Kuzu 0.11.3 file-backed FTS is
+    # not incremental — an index created on an empty table does not pick
+    # up later inserts. They are (re)built by rebuild_fts_indices() after
+    # content is inserted (end of pre_register_personas, and again after
+    # each ingestion batch in later chunks).
+
+  # The 4 FTS indices Graphiti's hybrid retrieval (BM25 leg) depends on.
+  _FTS_INDICES = [
+      ("Episodic",       "episode_content",        ["content", "source", "source_description"]),
+      ("Entity",         "node_name_and_summary",  ["name", "summary"]),
+      ("Community",      "community_name",         ["name"]),
+      ("RelatesToNode_", "edge_name_and_fact",     ["name", "fact"]),
+  ]
+
+  def rebuild_fts_indices(self):
+    """Drop and recreate the 4 FTS indices over current table contents.
+
+    Kuzu 0.11.3 file-backed FTS doesn't auto-refresh — an index only sees
+    rows that were present at creation time. Callers must invoke this
+    after any content insertion they want to be searchable: at the end of
+    pre_register_personas (Chunk 1) and after each ingestion batch
+    (Chunk 2 onwards).
+    """
+    async def _do():
+      for table, name, fields in self._FTS_INDICES:
+        fields_lit = "[" + ", ".join(f"'{f}'" for f in fields) + "]"
+        # DROP first so we get a fresh index over the current contents;
+        # swallow if it doesn't yet exist.
+        try:
+          await self._graphiti.driver.execute_query(
+              f"CALL DROP_FTS_INDEX('{table}', '{name}')")
+        except Exception:
+          pass
+        await self._graphiti.driver.execute_query(
+            f"CALL CREATE_FTS_INDEX('{table}', '{name}', {fields_lit})")
+    self._run(_do())
 
   # ── async/sync bridge ────────────────────────────────────────────────────
 
@@ -143,6 +179,7 @@ class GraphMemory:
             ['Entity', 'Location'], now))
 
     self._run(self._embed_and_save(nodes_to_save))
+    self.rebuild_fts_indices()
 
   def _make_entity(self, group_id: str, name: str, summary: str,
                    labels: list[str], created_at: datetime):
