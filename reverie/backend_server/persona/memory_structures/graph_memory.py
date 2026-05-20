@@ -395,8 +395,13 @@ class GraphMemory:
   # ── lifecycle ───────────────────────────────────────────────────────────
 
   def close(self):
-    """Flush and shut down. Called from ReverieServer.save() / shutdown."""
+    """Flush and shut down. Called from ReverieServer.save() / shutdown.
+    Refreshes FTS first if anything is dirty so a re-open or follow-on
+    inspection sees searchable indices without a manual rebuild."""
     try:
+      if self._fts_dirty:
+        try: self.rebuild_fts_indices()
+        except Exception as e: print(f"V5 close: FTS rebuild warn: {e}", flush=True)
       self._run(self._graphiti.close())
     finally:
       self._loop.call_soon_threadsafe(self._loop.stop)
