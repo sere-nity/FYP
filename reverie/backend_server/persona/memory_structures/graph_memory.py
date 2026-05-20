@@ -352,6 +352,28 @@ class GraphMemory:
         group_id=sanitized_group_id,
     )
 
+  # ── retrieval (Chunk 3) ─────────────────────────────────────────────────
+
+  def search(self, query: str, group_id: str, k: int = 30):
+    """Hybrid graph search over a persona's partition.
+
+    Returns the top-k EntityEdges for `query` from the agent's graph
+    partition, using EDGE_HYBRID_SEARCH_RRF (cosine over fact_embedding +
+    BM25 over fact text, fused with reciprocal-rank fusion). Lazily
+    rebuilds FTS first if anything has been ingested since the last
+    rebuild — so callers don't need to track freshness."""
+    self.ensure_fts_fresh()
+    return self._run(self._do_search(_group_id(group_id), query, k))
+
+  async def _do_search(self, sanitized_group_id: str, query: str, k: int):
+    # Same _database workaround as ingestion — see _add_episode for why.
+    self._graphiti.driver._database = sanitized_group_id
+    return await self._graphiti.search(
+        query=query,
+        group_ids=[sanitized_group_id],
+        num_results=k,
+    )
+
   # ── diagnostics ─────────────────────────────────────────────────────────
 
   def count_entities(self, group_id: str | None = None) -> int:

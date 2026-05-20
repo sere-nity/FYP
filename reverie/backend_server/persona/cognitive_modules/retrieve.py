@@ -196,28 +196,61 @@ def extract_relevance(persona, nodes, focal_pt):
   return relevance_out
 
 
-def new_retrieve(persona, focal_points, n_count=30): 
-  """
-  Given the current persona and focal points (focal points are events or 
-  thoughts for which we are retrieving), we retrieve a set of nodes for each
-  of the focal points and return a dictionary. 
+class _GraphConcept:
+  """V5: lightweight ConceptNode shim wrapping a Graphiti EntityEdge so
+  graph-search results flow through V1's downstream call sites (which read
+  .embedding_key / .description / .node_id / .created / .last_accessed)
+  without those sites needing to change."""
+  def __init__(self, edge, accessed_at):
+    self.node_id       = edge.uuid
+    self.description   = edge.fact or ''
+    self.embedding_key = edge.fact or ''
+    self.created       = (getattr(edge, 'valid_at', None)
+                          or getattr(edge, 'created_at', None)
+                          or accessed_at)
+    self.last_accessed = accessed_at
+    self.subject       = ''
+    self.predicate     = getattr(edge, 'name', '') or ''
+    self.object        = ''
+    self.poignancy     = 5
+    self.keywords      = set()
+    self.filling       = None
+    self.type          = 'event'
 
-  INPUT: 
-    persona: The current persona object whose memory we are retrieving. 
-    focal_points: A list of focal points (string description of the events or
-                  thoughts that is the focus of current retrieval).
-  OUTPUT: 
-    retrieved: A dictionary whose keys are a string focal point, and whose 
-               values are a list of Node object in the agent's associative 
-               memory.
 
-  Example input:
-    persona = <persona> object 
-    focal_points = ["How are you?", "Jane is swimming in the pond"]
+def new_retrieve(persona, focal_points, n_count=30):
+  """V5: replaced V1's hand-rolled recency+importance+relevance scoring
+  over a_mem with a Graphiti hybrid search (cosine + BM25 + RRF) over the
+  persona's graph partition.
+
+  Same call-site contract as V1: returns {focal_point: [<concept-like>, ...]}
+  where each value has the V1 ConceptNode attributes downstream sites read.
+
+  Falls back to V1's flat-memory scoring when persona.graph_memory is
+  absent (e.g. running off a non-V5 build).
   """
+  gm = getattr(persona, 'graph_memory', None)
+  if gm is None:
+    return _v1_new_retrieve(persona, focal_points, n_count)
+
+  retrieved = dict()
+  now = persona.scratch.curr_time
+  for focal_pt in focal_points:
+    edges = gm.search(focal_pt, persona.name, k=n_count)
+    retrieved[focal_pt] = [_GraphConcept(e, now) for e in edges]
+  return retrieved
+
+
+def _v1_new_retrieve(persona, focal_points, n_count=30):
+  """V1's original recency+importance+relevance scoring. Preserved as the
+  no-graph fallback for backwards compatibility / smoke testing."""
   # <retrieved> is the main dictionary that we are returning
-  retrieved = dict() 
-  for focal_pt in focal_points: 
+  retrieved = dict()
+  # V1 crashes (min() on empty seq) if a_mem has no non-idle nodes; guard.
+  if not [n for n in (persona.a_mem.seq_event + persona.a_mem.seq_thought)
+          if 'idle' not in n.embedding_key]:
+    return {fp: [] for fp in focal_points}
+  for focal_pt in focal_points:
     # Getting all nodes from the agent's memory (both thoughts and events) and
     # sorting them by the datetime of creation.
     # You could also imagine getting the raw conversation, but for now. 
