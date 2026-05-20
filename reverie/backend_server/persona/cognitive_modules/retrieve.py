@@ -13,36 +13,50 @@ from persona.prompt_template.gpt_structure import *
 from numpy import dot
 from numpy.linalg import norm
 
-def retrieve(persona, perceived): 
+def retrieve(persona, perceived):
   """
-  This function takes the events that are perceived by the persona as input
-  and returns a set of related events and thoughts that the persona would 
-  need to consider as context when planning. 
+  V5: perceive-step retrieve, now graph-routed.
 
-  INPUT: 
-    perceived: a list of event <ConceptNode>s that represent any of the events
-    `         that are happening around the persona. What is included in here
-              are controlled by the att_bandwidth and retention 
-              hyper-parameters.
-  OUTPUT: 
-    retrieved: a dictionary of dictionary. The first layer specifies an event, 
-               while the latter layer specifies the "curr_event", "events", 
-               and "thoughts" that are relevant.
+  Per perceived event, run a hybrid graph search using the event description
+  as the focal point and return the relevant facts. Same dict shape as V1
+  ({event_desc: {curr_event, events, thoughts}}) so downstream sites
+  (_should_react, lets_talk, decide_to_talk's context builder) work
+  unchanged. Falls back to V1 keyword-relevance lookups if the persona has
+  no graph_memory wired.
+
+  All graph results land under "events" with "thoughts" left empty: the
+  downstream sites only iterate both lists into a context string, and the
+  graph doesn't track an event-vs-thought distinction on fact-edges.
   """
-  # We rerieve events and thoughts separately. 
+  gm = getattr(persona, 'graph_memory', None)
+  if gm is None:
+    return _v1_retrieve(persona, perceived)
+
   retrieved = dict()
-  for event in perceived: 
+  now = persona.scratch.curr_time
+  for event in perceived:
     retrieved[event.description] = dict()
     retrieved[event.description]["curr_event"] = event
-    
+    edges = gm.search(event.description, persona.name, k=10)
+    retrieved[event.description]["events"] = [
+        _GraphConcept(e, now) for e in edges]
+    retrieved[event.description]["thoughts"] = []
+  return retrieved
+
+
+def _v1_retrieve(persona, perceived):
+  """V1's original keyword-relevance perceive-step retrieve. Preserved as
+  the no-graph fallback so reverting GraphMemory wiring still works."""
+  retrieved = dict()
+  for event in perceived:
+    retrieved[event.description] = dict()
+    retrieved[event.description]["curr_event"] = event
     relevant_events = persona.a_mem.retrieve_relevant_events(
                         event.subject, event.predicate, event.object)
     retrieved[event.description]["events"] = list(relevant_events)
-
     relevant_thoughts = persona.a_mem.retrieve_relevant_thoughts(
                           event.subject, event.predicate, event.object)
     retrieved[event.description]["thoughts"] = list(relevant_thoughts)
-    
   return retrieved
 
 
