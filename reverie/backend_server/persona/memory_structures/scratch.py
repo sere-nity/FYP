@@ -292,7 +292,8 @@ class Scratch:
 
     scratch["act_address"] = self.act_address
     scratch["act_start_time"] = (self.act_start_time
-                                     .strftime("%B %d, %Y, %H:%M:%S"))
+                                     .strftime("%B %d, %Y, %H:%M:%S")
+                                 if self.act_start_time else None)
     scratch["act_duration"] = self.act_duration
     scratch["act_description"] = self.act_description
     scratch["act_pronunciatio"] = self.act_pronunciatio
