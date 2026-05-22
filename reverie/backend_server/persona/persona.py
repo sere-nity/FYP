@@ -211,13 +211,19 @@ class Persona:
     # Updating persona's scratch memory with <curr_tile>.
     self.scratch.curr_tile = curr_tile
 
-    # V5: refresh cached community summary at the top of each move so all
-    # cognitive functions in this step (and every get_str_iss call) see
-    # the latest graph-derived ambient context. The query is a cheap
-    # Cypher read against the Community table — no LLM, no rebuild.
-    # Communities themselves update incrementally on each add_episode via
-    # update_communities=True; this just re-reads the top-N for this agent.
+    # V5: periodic community rebuild + ambient context refresh.
+    # maybe_build_communities is a no-op until COMMUNITY_REBUILD_INTERVAL_HOURS
+    # of sim time have passed since the last rebuild (lock-guarded so only the
+    # first move() past the threshold actually fires the build).
+    # get_community_summary then re-reads the top-N for this agent — cheap
+    # Cypher, no LLM. On day 1 (before any rebuild) the community path is
+    # empty and the call falls back to recent-facts in the persona's partition.
     if self.graph_memory is not None:
+      try:
+        self.graph_memory.maybe_build_communities(curr_time)
+      except Exception as e:
+        print(f"V5 maybe_build_communities warn [{self.name}]: {e}",
+              flush=True)
       try:
         self.scratch.community_summary = (
             self.graph_memory.get_community_summary(self.name))
