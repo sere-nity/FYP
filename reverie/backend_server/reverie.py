@@ -427,6 +427,14 @@ class ReverieServer:
                       f"{p.scratch.act_description} @ {p.scratch.act_address}",
                       p.scratch.act_description, p.scratch.chat)
 
+          # 8-way persona move parallelism (re-enabled). The earlier hang
+          # with 8 workers was misdiagnosed as concurrent-transaction
+          # deadlock — it was actually graphiti's community bootstrap doing
+          # ~825 singleton-community LLM summarisations invisibly. With
+          # the bootstrap removed and only-midnight global community work,
+          # the per-move() write pattern is partition-isolated (each persona
+          # writes only to their own group_id), so concurrent move()s no
+          # longer contend on global state.
           results = []
           with ThreadPoolExecutor(max_workers=8) as pool:
             results += list(pool.map(_do_move, solo))
@@ -480,6 +488,14 @@ class ReverieServer:
           # Save token log every 100 steps so usage is visible in real time.
           if self.step % 100 == 0:
             save_token_log(f"{fs_storage}/{self.sim_code}/token_log.json")
+
+          # Periodic full checkpoint every 1000 steps. Without this, save()
+          # only runs at run-end / fin, so any crash mid-run loses the
+          # whole simulation (meta.json + persona scratch never persisted).
+          # 1000 steps caps worst-case loss; resume by forking the sim.
+          if self.step % 1000 == 0:
+            print(f"[checkpoint] saving at step {self.step}", flush=True)
+            self.save()
 
       # TODO - but what if we don't sleep ? will that speed things up
       # Sleep so we don't burn our machines.
