@@ -1,4 +1,11 @@
 
+# FYP branches
+
+- `main` — V1 baseline + evaluation framework
+- `v2` — psi-state
+- `v3` — teammate intention prediction
+- `v4` — MemGPT tool-loop
+- `v5` — Zep / Graphiti graph
 
 # Generative Agents: Interactive Simulacra of Human Behavior 
 
