@@ -139,14 +139,15 @@ class ReverieServer:
       self.maze.tiles[p_y][p_x]["events"].add(curr_persona.scratch
                                               .get_curr_event_and_desc())
 
-    # V5: per-sim knowledge-graph memory, backed by an embedded Kuzu DB at
-    # {sim_folder}/graph.kuzu/. Pre-register the cast (self + others +
-    # sector locations) once per persona partition the first time the sim
-    # is opened; forks of an existing V5 sim inherit the graph and skip
-    # pre-registration.
-    graph_path = f"{sim_folder}/graph.kuzu"
-    needs_pre_register = not os.path.exists(graph_path)
+    # V5: knowledge-graph memory in Neo4j. Pre-register the cast (self +
+    # others + sector locations) once, the first time a fresh sim opens.
+    # A continuation (fork of an already-run V5 sim) inherits the populated
+    # Neo4j graph and must NOT pre-register: pre_register_personas calls
+    # clear_graph(), which would wipe the inherited graph. Detect by asking
+    # Neo4j whether the cast's entities already exist — empty graph means
+    # fresh sim, populated graph means continuation.
     self.graph_memory = GraphMemory(sim_folder)
+    needs_pre_register = self.graph_memory.count_entities() == 0
     if needs_pre_register:
       self.graph_memory.pre_register_personas(self.personas)
     self.graph_memory.set_persona_names(self.personas.keys())
