@@ -382,11 +382,12 @@ class GraphMemory:
 
   # Periodic global community rebuild interval, in sim-hours. Zep paper §2.3
   # describes communities as maintained via dynamic extension + periodic
-  # full rebuilds for drift correction. For Smallville's 8,640-step sim-day,
-  # 12h gives two rebuilds per sim-day (noon + midnight) — frequent enough
-  # that communities track the high interaction velocity, infrequent enough
-  # that the ~10-30 min per-rebuild cost doesn't dominate wall-clock.
-  COMMUNITY_REBUILD_INTERVAL_HOURS = 12
+  # full rebuilds for drift correction. Dynamic extension only ATTACHES new
+  # entities — it never merges or splits clusters — so the rebuild interval
+  # bounds drift. First run used 12h; observed per-rebuild cost was modest
+  # (~1000 communities, minutes wall-clock), so tightened to 6h. For an
+  # 8,640-step sim-day this gives 4 rebuilds/day: ~06:00, 12:00, 18:00, 00:00.
+  COMMUNITY_REBUILD_INTERVAL_HOURS = 6
 
   def maybe_build_communities(self, when):
     """Trigger a global community rebuild if more than COMMUNITY_REBUILD_
