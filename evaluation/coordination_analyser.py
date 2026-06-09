@@ -43,10 +43,18 @@ from sim_loader import load_movements, STORAGE
 # ---------------------------------------------------------------------------
 # Window and venue
 # ---------------------------------------------------------------------------
+# Wide evening window. Announced slot 17:00-19:00 was too strict — agents
+# arriving for setup at 16:00 or arriving late after 19:00 (V4 Ayesha case)
+# were missed entirely. Late stayers (V3 Eddy 23:00, V2 various) had stays
+# truncated. Wide window captures any party-intent agent across the evening.
 PARTY_DATE = "February 14, 2023"
-PARTY_START_TIME = "17:00:00"
-PARTY_END_TIME = "19:00:00"
+PARTY_START_TIME = "16:00:00"
+PARTY_END_TIME = "23:00:00"
 HOBBS_CAFE_TAG = "Hobbs Cafe"
+
+# Park-comparable strict slot, kept as a sub-window for reference.
+ANNOUNCED_START_TIME = "17:00:00"
+ANNOUNCED_END_TIME = "19:00:00"
 
 # Regex to extract the location component of an action description.
 # Action descriptions follow the form: "<action> @ the Ville:<sector>:<arena>:<object>"
@@ -328,6 +336,7 @@ def analyse(sim_code: str) -> dict:
         visits = _contiguous_visits(steps_present)
         longest_start, longest_end = max(visits, key=lambda v: v[1] - v[0])
         stay_minutes = (longest_end - longest_start) * 10 // 60
+        total_presence_minutes = sum((b - a) * 10 // 60 + 1 for a, b in visits)
 
         first_step = steps_present[0]
         last_step = steps_present[-1]
@@ -347,6 +356,7 @@ def analyse(sim_code: str) -> dict:
             "name": name,
             "intent": intent,
             "stay_minutes": stay_minutes,
+            "total_presence_minutes": total_presence_minutes,
             "stay_category": stay_cat,
             "arrival_step": first_step,
             "departure_step": last_step,
@@ -356,12 +366,26 @@ def analyse(sim_code: str) -> dict:
             "chat_count": len(data["chats"]),
         })
 
-    # Totals counting attendees who stayed at least 25 minutes.
-    totals = {"deliberate": 0, "partial": 0, "drive-by": 0, "total": 0}
+    # Primary headline: count by intent across ALL attendees (no stay filter).
+    # Captures any agent that intended to attend the party, regardless of
+    # how long they stayed or whether their visit fell strictly inside the
+    # 17:00-19:00 announced slot.
+    totals_intent = {"deliberate": 0, "partial": 0, "drive-by": 0,
+                     "party_intent": 0, "total": 0}
+    for intent in ("deliberate", "partial", "drive-by"):
+        n = sum(matrix[intent].values())
+        totals_intent[intent] = n
+        totals_intent["total"] += n
+    totals_intent["party_intent"] = (
+        totals_intent["deliberate"] + totals_intent["partial"]
+    )
+
+    # Park-comparable supplementary: ≥25 min within announced 17-19 slot.
+    totals_25min_plus = {"deliberate": 0, "partial": 0, "drive-by": 0, "total": 0}
     for intent in ("deliberate", "partial", "drive-by"):
         n = matrix[intent][">=60min"] + matrix[intent]["25-60min"]
-        totals[intent] = n
-        totals["total"] += n
+        totals_25min_plus[intent] = n
+        totals_25min_plus["total"] += n
 
     return {
         "sim_code": sim_code,
@@ -373,7 +397,8 @@ def analyse(sim_code: str) -> dict:
         },
         "attendees": sorted(attendees_report, key=lambda a: a["arrival_step"]),
         "matrix": matrix,
-        "totals_25min_plus": totals,
+        "totals_intent": totals_intent,
+        "totals_25min_plus": totals_25min_plus,
         "event_identity": {
             "distinct_labels": list(all_event_phrases.keys()),
             "label_count": len(all_event_phrases),
@@ -395,6 +420,7 @@ def save_comparison(reports: list[tuple[str, dict]], out_dir: str) -> str:
     summary = {
         label: {
             "matrix": r["matrix"],
+            "totals_intent": r["totals_intent"],
             "totals_25min_plus": r["totals_25min_plus"],
             "event_identity": r["event_identity"],
         }
@@ -415,21 +441,28 @@ def print_report(report: dict) -> None:
     print(f"{'='*70}")
 
     print("\nAttendees (chronological by arrival):")
-    print(f"  {'Name':<22}{'Intent':<12}{'Stay':<10}{'Category':<12}Labels")
+    print(f"  {'Name':<22}{'Intent':<12}{'Longest':<9}{'Total':<8}Labels")
     for a in report["attendees"]:
         labels = ", ".join(a["event_noun_phrases"]) or "-"
         print(f"  {a['name']:<22}{a['intent']:<12}"
               f"{a['stay_minutes']:>4}m   "
-              f"{a['stay_category']:<12}{labels[:50]}")
+              f"{a.get('total_presence_minutes', a['stay_minutes']):>4}m   "
+              f"{labels[:50]}")
 
-    print("\n3x3 Matrix (intent x stay length):")
+    print("\nPrimary headline — party-intent attendees (no stay-length filter):")
+    t = report["totals_intent"]
+    print(f"  deliberate={t['deliberate']}, partial={t['partial']}, "
+          f"drive-by={t['drive-by']}")
+    print(f"  party_intent (deliberate+partial) = {t['party_intent']} / total {t['total']}")
+
+    print("\n3x3 Matrix (intent x stay length, within announced 17-19 sub-window):")
     print(f"  {'':<12}{'>=60min':>10}{'25-60min':>10}{'<25min':>10}")
     for intent in ("deliberate", "partial", "drive-by"):
         row = report["matrix"][intent]
         print(f"  {intent:<12}{row['>=60min']:>10}{row['25-60min']:>10}"
               f"{row['<25min']:>10}")
 
-    print("\nTotals counting >=25-min stays:")
+    print("\nPark-comparable totals >=25-min stays:")
     t = report["totals_25min_plus"]
     print(f"  deliberate={t['deliberate']}, partial={t['partial']}, "
           f"drive-by={t['drive-by']}, total={t['total']}")

@@ -49,7 +49,7 @@ INTERVIEW_MODEL = "gpt-4.1-mini"
 # Stronger model for the LLM-as-judge ranking step (run separately by the
 # micro evaluation harness, not here). Reading comprehension is the binding
 # constraint for ranking quality, so asymmetric judge-vs-interview is OK.
-JUDGE_MODEL = "gpt-5"
+JUDGE_MODEL = "gpt-5.5"
 
 TOP_K_MEMORIES = 20
 

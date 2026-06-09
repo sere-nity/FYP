@@ -79,11 +79,18 @@ def _find_base_sim(sim_code: str) -> str:
     """
     Walk back through fork_sim_code links to find the original (base) sim.
     Cycle-safe — stops if a sim points to itself or to a sim already seen.
+
+    If the chain breaks because an intermediate fork folder was cleaned up
+    (parent meta.json missing), fall back to a TRUE base sim (one whose
+    fork_sim_code == self) whose persona set matches sim_code's. This
+    handles the common case where intermediate continuation forks were
+    deleted but the original base seed is still on disk.
     """
     if sim_code in _BASE_SIM_CACHE:
         return _BASE_SIM_CACHE[sim_code]
     curr = sim_code
     visited = set()
+    reached_self_fork = False
     while curr and curr not in visited:
         visited.add(curr)
         meta_path = os.path.join(STORAGE, curr, "reverie", "meta.json")
@@ -92,13 +99,35 @@ def _find_base_sim(sim_code: str) -> str:
         with open(meta_path) as f:
             meta = json.load(f)
         parent = meta.get("fork_sim_code", "")
-        if (not parent
-                or parent == curr               # base sim points to itself
-                or parent in visited            # cycle
-                or not os.path.exists(
-                    os.path.join(STORAGE, parent, "reverie", "meta.json"))):
+        if not parent or parent == curr or parent in visited:
+            reached_self_fork = True
+            break
+        if not os.path.exists(os.path.join(STORAGE, parent, "reverie", "meta.json")):
+            # Intermediate fork missing. Try fallback below.
             break
         curr = parent
+
+    if not reached_self_fork:
+        # Try to find a true base sim with matching persona set.
+        try:
+            with open(os.path.join(STORAGE, sim_code, "reverie", "meta.json")) as f:
+                target_personas = set(json.load(f).get("persona_names", []))
+        except Exception:
+            target_personas = set()
+        for candidate in os.listdir(STORAGE):
+            cand_meta = os.path.join(STORAGE, candidate, "reverie", "meta.json")
+            if not os.path.exists(cand_meta):
+                continue
+            try:
+                with open(cand_meta) as f:
+                    cm = json.load(f)
+                if cm.get("fork_sim_code") == candidate and \
+                   set(cm.get("persona_names", [])) == target_personas:
+                    curr = candidate
+                    break
+            except Exception:
+                continue
+
     _BASE_SIM_CACHE[sim_code] = curr
     return curr
 
@@ -177,6 +206,33 @@ def _is_topic_node_keyword(node: dict, markers: dict) -> bool:
     return _mentions_compound(_node_text(node), markers)
 
 
+def _parse_belief_correction(description: str) -> dict | None:
+    """
+    Detect and split a V3 belief-correction thought. These have the form:
+      'I thought <target> would be "<predicted>", but I see <target> is
+       actually "<observed>". My corrected belief: <corrected>'
+    (written by intention.py:_write_belief_correction_thought).
+
+    Returns {"target", "predicted_half", "observed_half"} or None if the
+    description is not a belief-correction thought.
+    """
+    if not description.startswith("I thought ") or "but I see " not in description:
+        return None
+    try:
+        predicted_half, rest = description.split("but I see ", 1)
+        # target name is between "I thought " and " would be"
+        target = predicted_half[len("I thought "):].split(" would be")[0].strip()
+        # observed half runs up to "My corrected belief:" if present
+        observed_half = rest.split("My corrected belief:")[0]
+        return {
+            "target": target,
+            "predicted_half": predicted_half,
+            "observed_half": observed_half,
+        }
+    except (ValueError, IndexError):
+        return None
+
+
 def _is_topic_node_tagged(node: dict, tagged_descriptions: set) -> bool:
     return node.get("description", "") in tagged_descriptions
 
@@ -203,31 +259,57 @@ def _parse_ts(ts: str) -> _dt.datetime | None:
 
 def _earliest_topic_node(persona_nodes: dict, is_topic_fn) -> dict | None:
     """
-    Return the topic-relevant node with the smallest `created` timestamp,
-    preferring chat/thought nodes over event nodes. Event nodes are pure
-    perceptions with empty `filling` — they can't be traced to a source.
-    A chat node from the same conversation usually has the same content
-    plus the dialogue, so it's strictly more useful when available.
+    Return the topic-relevant node that best represents the agent's first
+    GENUINE learning event, using a three-tier preference:
+
+      1. Traceable nodes — chat nodes, or thought nodes whose `filling`
+         provenance walks back to a chat. These attribute to a conversation.
+      2. Event nodes — direct perceptions ("observed"). No conversational
+         source, but a real grounded perception.
+      3. Untraceable thoughts — thoughts with no chat ancestor (e.g. V4's
+         MemGPT memory-synthesis insights, which carry `filling: None`).
+         Last resort only: used when the agent has no chat/event topic node
+         at all. Classified "non_conversational".
+
+    Within each tier the earliest `created` timestamp wins. Earlier tiers
+    fully override later ones — an untraceable insight never displaces a
+    real conversation, even if the insight has an earlier timestamp.
+
+    V3 belief-correction thoughts are EXCLUDED entirely: they are written by
+    V3's prediction/observation loop on every perception and would otherwise
+    shadow the genuine chat node for the same encounter. V1/V2/V4 have no
+    such node type, so excluding them keeps all variants on equal footing.
     """
-    chat_thought = []
-    events = []
+    traceable = []            # chat nodes + thoughts that reach a chat
+    events = []               # event-node perceptions
+    untraceable_thoughts = []  # thoughts with no chat ancestor
+
     for nid, node in persona_nodes.items():
         if not is_topic_fn(node):
+            continue
+        ntype = node.get("type")
+        # Skip V3 belief-correction thoughts (meta-cognition, not learning).
+        if ntype == "thought" and _parse_belief_correction(node.get("description", "")):
             continue
         ts = _parse_ts(node.get("created", ""))
         if not ts:
             continue
-        if node.get("type") in ("chat", "thought"):
-            chat_thought.append((ts, nid, node))
-        else:
+        if ntype == "chat":
+            traceable.append((ts, nid, node))
+        elif ntype == "thought":
+            if _walk_to_source_chat(node, persona_nodes):
+                traceable.append((ts, nid, node))
+            else:
+                untraceable_thoughts.append((ts, nid, node))
+        else:  # event
             events.append((ts, nid, node))
 
-    candidates = chat_thought if chat_thought else events
-    if not candidates:
-        return None
-    candidates.sort(key=lambda x: x[0])
-    ts, nid, node = candidates[0]
-    return {"node_id": nid, "node": node, "created": ts}
+    for tier in (traceable, events, untraceable_thoughts):
+        if tier:
+            tier.sort(key=lambda x: x[0])
+            ts, nid, node = tier[0]
+            return {"node_id": nid, "node": node, "created": ts}
+    return None
 
 
 def _extract_chat_participants(chat_node: dict) -> list[str]:
@@ -379,20 +461,27 @@ def trace_provenance(
         participants = _extract_chat_participants(source_chat)
         chat_ts = _parse_ts(source_chat.get("created", "")) or ts
 
-        # 3. Identify the teller:
+        # 3. Identify the teller (three-tier fallback, mirrors node selection):
         #    (a) prefer a seeded co-aware participant (their knowledge predates
         #        any ConceptNode in either party's memory)
-        #    (b) otherwise, pick whichever participant has an earlier
+        #    (b) otherwise, pick whichever non-self participant has an earlier
         #        topic-relevant ConceptNode than this chat's timestamp
+        #    (c) last resort: the conversation initiator (first utterance
+        #        speaker). When neither (a) nor (b) attributes, the agent who
+        #        opened the conversation is the most plausible teller — they
+        #        brought up the topic. If `persona` IS the initiator, fall back
+        #        to any other participant.
         teller = None
         teller_ts = None
+        teller_tier = None
         # First pass: seeded co-aware participant
         for p in participants:
             if p == persona:
                 continue
             if p in seeded_personas:
                 teller = p
-                teller_ts = chat_ts  # treat as "knew from the start"
+                teller_ts = chat_ts
+                teller_tier = "seeded"
                 break
         # Second pass: earlier ConceptNode
         if teller is None:
@@ -404,6 +493,27 @@ def trace_provenance(
                     if teller_ts is None or other_earliest["created"] > teller_ts:
                         teller = p
                         teller_ts = other_earliest["created"]
+                        teller_tier = "prior_node"
+        # Third pass: conversation initiator (first utterance speaker)
+        if teller is None:
+            filling = source_chat.get("filling") or []
+            initiator = None
+            for entry in filling:
+                if isinstance(entry, list) and len(entry) >= 1:
+                    initiator = entry[0]
+                    break
+            if initiator and initiator != persona:
+                teller = initiator
+                teller_ts = chat_ts
+                teller_tier = "initiator_fallback"
+            else:
+                # persona is the initiator — fall back to any other participant
+                for p in participants:
+                    if p != persona:
+                        teller = p
+                        teller_ts = chat_ts
+                        teller_tier = "initiator_fallback"
+                        break
 
         if teller:
             first_awareness[persona] = {
@@ -411,17 +521,17 @@ def trace_provenance(
                 "method": "chat",
                 "source_node": source_chat.get("node_count"),
                 "teller": teller,
+                "teller_tier": teller_tier,
             }
             transmission_graph.append({
                 "from": teller,
                 "to": persona,
                 "sim_time": str(chat_ts),
+                "teller_tier": teller_tier,
                 "source_chat_description": source_chat.get("description", "")[:120],
             })
         else:
-            # No prior-aware participant in the source conversation. Either
-            # this agent is the seeded source, or untraceable spontaneous
-            # emergence.
+            # Single-participant conversation (rare). Keep as untraced.
             first_awareness[persona] = {
                 "sim_time": str(chat_ts),
                 "method": "seed_or_spontaneous",
