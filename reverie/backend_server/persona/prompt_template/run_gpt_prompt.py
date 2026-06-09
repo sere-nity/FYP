@@ -1328,22 +1328,27 @@ def run_gpt_prompt_decide_to_talk(persona, target_persona, retrieved,test_input=
   
   def __func_validate(gpt_response, prompt=""): 
     try: 
-      if gpt_response.split("Answer in yes or no:")[-1].strip().lower() in ["yes", "no"]: 
+      if gpt_response.replace('"', '').split("Answer in yes or no:")[-1].strip().lower() in ["yes", "no"]:
         return True
       return False     
     except:
       return False 
 
   def __func_clean_up(gpt_response, prompt=""):
-    return gpt_response.split("Answer in yes or no:")[-1].strip().lower()
+    return gpt_response.replace('"', '').split("Answer in yes or no:")[-1].strip().lower()
 
-  def get_fail_safe(): 
+  def get_fail_safe():
     fs = "yes"
     return fs
 
 
 
-  gpt_param = {"engine": "text-davinci-003", "max_tokens": 20, 
+  # max_tokens raised from 20: the decide_to_talk_v2 prompt ends at
+  # "Reasoning: Let's think step by step." so the model must emit
+  # step-by-step reasoning THEN the "Answer in yes or no:" line. 20 tokens
+  # truncated mid-reasoning, the answer line was never reached, validation
+  # always failed, and fail_safe forced "yes" every time (always-talk).
+  gpt_param = {"engine": "text-davinci-003", "max_tokens": 150,
                "temperature": 0, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
   prompt_template = "persona/prompt_template/v2/decide_to_talk_v2.txt"
