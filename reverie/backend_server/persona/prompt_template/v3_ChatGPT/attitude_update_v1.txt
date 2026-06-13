@@ -1,0 +1,23 @@
+attitude_update_v1.txt
+
+!<INPUT 0>!: agent name
+!<INPUT 1>!: iss
+!<INPUT 2>!: incident description
+!<INPUT 3>!: existing attitudes
+
+<commentblockmarker>###</commentblockmarker>
+Here is a brief description of !<INPUT 0>!.
+!<INPUT 1>!
+
+The following just happened to !<INPUT 0>!:
+!<INPUT 2>!
+
+!<INPUT 0>!'s existing attitudes (0 means oppose, 10 means support):
+!<INPUT 3>!
+
+Identify the single most relevant topic from this incident — a short noun phrase (e.g., "Valentine's Day party", "morning routine", "Klaus Mueller"). Then rate !<INPUT 0>!'s current attitude toward that topic on a 0-10 scale.
+
+If the topic matches an existing one in the attitudes above, prefer that exact wording so it updates rather than creates a duplicate. Otherwise, use a fresh topic name.
+
+Output ONLY a JSON object, no other text. Format:
+{"topic": "<short noun phrase>", "attitude": <int 0-10>}

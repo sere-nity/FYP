@@ -15,6 +15,7 @@ from global_methods import *
 from persona.prompt_template.run_gpt_prompt import *
 from persona.cognitive_modules.retrieve import *
 from persona.cognitive_modules.converse import *
+from persona.cognitive_modules.cognition import run_cognition_update
 
 ##############################################################################
 # CHAPTER 2: Generate
@@ -98,6 +99,7 @@ def generate_hourly_schedule(persona, wake_up_hour):
               "08:00 PM", "09:00 PM", "10:00 PM", "11:00 PM"]
   n_m1_activity = []
   diversity_repeat_count = 3
+  # TODO - what is this diversity repeat count ? 
   for i in range(diversity_repeat_count): 
     n_m1_activity_set = set(n_m1_activity)
     if len(n_m1_activity_set) < 5: 
@@ -322,7 +324,7 @@ def generate_decide_to_react(init_persona, target_persona, retrieved):
   return result[0] if result is not None else False
 
 
-def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start_hour, end_hour): 
+def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start_hour, end_hour, is_need_react=False):
   # Step 1: Setting up the core variables for the function. 
   # <p> is the persona whose schedule we are editing right now. 
   p = persona
@@ -388,7 +390,14 @@ def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start
   x = truncated_act_dur[-1][0].split("(")[0].strip() + " (on the way to " + truncated_act_dur[-1][0].split("(")[-1][:-1] + ")"
   truncated_act_dur[-1][0] = x 
 
-  if "(" in truncated_act_dur[-1][0]: 
+  # Phase 4 (V2 needs port): for chat/wait reactions, V1 wraps the inserted
+  # action as a sub-action of the prior parent (e.g., "serving customers
+  # (chatting with X)") — sensible because the chat happens within the
+  # current activity. For need-react, the inserted action is a TOP-LEVEL
+  # interruption, not a sub-action of the prior activity. Skip the wrap so
+  # the schedule shows e.g. "getting food to eat (...)" as its own entry,
+  # not "sleeping (getting food to eat)".
+  if not is_need_react and "(" in truncated_act_dur[-1][0]:
     inserted_act = truncated_act_dur[-1][0].split("(")[0].strip() + " (" + inserted_act + ")"
 
   # To do inserted_act_dur+1 below is an important decision but I'm not sure
@@ -443,8 +452,14 @@ def revise_identity(persona):
 
   currently_prompt = f"{p_name}'s status from {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}:\n"
   currently_prompt += f"{persona.scratch.currently}\n\n"
-  currently_prompt += f"{p_name}'s thoughts at the end of {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}:\n" 
+  currently_prompt += f"{p_name}'s thoughts at the end of {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}:\n"
   currently_prompt += (plan_note + thought_note).replace('\n', '') + "\n\n"
+  # COGNITION (V2 port — Phase 1)
+  currently_prompt += f"{p_name}'s current emotion intensities (0-10): {persona.scratch._format_emotion()}\n"
+  currently_prompt += f"{p_name}'s current emotional state: {persona.scratch.emotion_types}\n"
+  if persona.scratch.attitudes:
+    currently_prompt += f"{p_name}'s current attitudes (0=oppose, 10=support): {persona.scratch._format_attitudes()}\n"
+  currently_prompt += "\n"
   currently_prompt += f"It is now {persona.scratch.curr_time.strftime('%A %B %d')}. Given the above, write {p_name}'s status for {persona.scratch.curr_time.strftime('%A %B %d')} that reflects {p_name}'s thoughts at the end of {(persona.scratch.curr_time - datetime.timedelta(days=1)).strftime('%A %B %d')}. Write this in third-person talking about {p_name}."
   currently_prompt += f"If there is any scheduling information, be as specific as possible (include date, time, and location if stated in the statement).\n\n"
   currently_prompt += "Follow this format below:\nStatus: <new status>"
@@ -517,8 +532,8 @@ def _long_term_planning(persona, new_day):
   keywords = set(["plan"])
   thought_poignancy = 5
   thought_embedding_pair = (thought, get_embedding(thought))
-  persona.a_mem.add_thought(created, expiration, s, p, o, 
-                            thought, keywords, thought_poignancy, 
+  persona.a_mem.add_thought(created, expiration, s, p, o,
+                            thought, keywords, thought_poignancy,
                             thought_embedding_pair, None)
 
   # print("Sleeping for 20 seconds...")
@@ -624,9 +639,7 @@ def _determine_action(persona, maze):
 
 
 
-  act_desp, act_dura = persona.scratch.f_daily_schedule[curr_index] 
-
-
+  act_desp, act_dura = persona.scratch.f_daily_schedule[curr_index]
 
   # Finding the target location of the action and creating action-related
   # variables.
@@ -814,25 +827,32 @@ def _should_react(persona, retrieved, personas):
 
 def _create_react(persona, inserted_act, inserted_act_dur,
                   act_address, act_event, chatting_with, chat, chatting_with_buffer,
-                  chatting_end_time, 
-                  act_pronunciatio, act_obj_description, act_obj_pronunciatio, 
-                  act_obj_event, act_start_time=None): 
-  p = persona 
+                  chatting_end_time,
+                  act_pronunciatio, act_obj_description, act_obj_pronunciatio,
+                  act_obj_event, act_start_time=None, end_hour_override=None,
+                  is_need_react=False):
+  p = persona
 
   min_sum = 0
-  for i in range (p.scratch.get_f_daily_schedule_hourly_org_index()): 
+  for i in range (p.scratch.get_f_daily_schedule_hourly_org_index()):
     min_sum += p.scratch.f_daily_schedule_hourly_org[i][1]
   start_hour = int (min_sum/60)
 
-  if (p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()][1] >= 120):
+  if end_hour_override is not None:
+    # Phase 4 (V2 needs port): need-react uses a wider rewrite window than
+    # the chat/wait reactions get by default, so the LLM can remove
+    # redundant scheduled actions further into the day (e.g. a hunger
+    # interrupt at 11:30 also clears the noon lunch).
+    end_hour = end_hour_override
+  elif (p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()][1] >= 120):
     end_hour = start_hour + p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()][1]/60
 
-  elif (p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()][1] + 
-      p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()+1][1]): 
-    end_hour = start_hour + ((p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()][1] + 
+  elif (p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()][1] +
+      p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()+1][1]):
+    end_hour = start_hour + ((p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()][1] +
               p.scratch.f_daily_schedule_hourly_org[p.scratch.get_f_daily_schedule_hourly_org_index()+1][1])/60)
 
-  else: 
+  else:
     end_hour = start_hour + 2
   end_hour = int(end_hour)
 
@@ -848,8 +868,9 @@ def _create_react(persona, inserted_act, inserted_act_dur,
     dur_sum += dur
     count += 1
 
-  ret = generate_new_decomp_schedule(p, inserted_act, inserted_act_dur, 
-                                       start_hour, end_hour)
+  ret = generate_new_decomp_schedule(p, inserted_act, inserted_act_dur,
+                                       start_hour, end_hour,
+                                       is_need_react=is_need_react)
   p.scratch.f_daily_schedule[start_index:end_index] = ret
   p.scratch.add_new_action(act_address,
                            inserted_act_dur,
@@ -868,12 +889,20 @@ def _create_react(persona, inserted_act, inserted_act_dur,
 
 def _chat_react(maze, persona, focused_event, reaction_mode, personas):
   # There are two personas -- the persona who is initiating the conversation
-  # and the persona who is the target. We get the persona instances here. 
+  # and the persona who is the target. We get the persona instances here.
   init_persona = persona
   target_persona = personas[reaction_mode[9:].strip()]
   curr_personas = [init_persona, target_persona]
 
-  # Actually creating the conversation here. 
+  # Phase 4 (V2 port): cross-agent need precedence. If EITHER persona is
+  # currently serving a physiological need (act_serves_need set), abort
+  # the chat — chat-react mutates BOTH personas' state, so allowing it
+  # would override the in-flight need-action on whichever side is busy.
+  # The chat can re-initiate next tick once both sides are free.
+  if init_persona.scratch.act_serves_need or target_persona.scratch.act_serves_need:
+    return
+
+  # Actually creating the conversation here.
   convo, duration_min = generate_convo(maze, init_persona, target_persona)
   convo_summary = generate_convo_summary(init_persona, convo)
   inserted_act = convo_summary
@@ -913,8 +942,14 @@ def _chat_react(maze, persona, focused_event, reaction_mode, personas):
       act_obj_event, act_start_time)
 
 
-def _wait_react(persona, reaction_mode): 
+def _wait_react(persona, reaction_mode):
   p = persona
+
+  # Phase 4 (V2 port): if persona is currently serving a physiological
+  # need, don't replace the need-action with a wait. Need-action takes
+  # precedence and the wait can fire later.
+  if p.scratch.act_serves_need:
+    return
 
   inserted_act = f'waiting to start {p.scratch.act_description.split("(")[-1][:-1]}'
   end_time = datetime.datetime.strptime(reaction_mode[6:].strip(), "%B %d, %Y, %H:%M:%S")
@@ -937,7 +972,62 @@ def _wait_react(persona, reaction_mode):
     act_pronunciatio, act_obj_description, act_obj_pronunciatio, act_obj_event)
 
 
-def plan(persona, maze, personas, new_day, retrieved): 
+def _need_react(persona, maze):
+  """Phase 4 (V2 needs port): a pending need has fired. Replace the next
+  scheduled action with a need-driven one and rewrite the affected slice of
+  f_daily_schedule via _create_react. Parallel to _chat_react / _wait_react.
+
+  Without the schedule rewrite, the original scheduled entries (e.g.
+  "lunch 12:00-12:30") survive past the need-action's completion and
+  resurface, double-counting the satisfaction (e.g. an 11:30 hunger
+  interrupt followed by scheduled noon lunch).
+  """
+  _NEED_ACTION = {
+    "hungry": ("getting food to eat", 30),
+    "tired":  ("resting to recover energy", 30),
+    "safe":   ("returning home to feel safe", 30),
+    "social": ("looking for someone to socialize with", 30),
+  }
+  inserted_act, inserted_act_dur = _NEED_ACTION[persona.scratch.pending_need]
+  # Tag the action with the need it serves so satisfaction can be evaluated
+  # by the LLM (run_gpt_prompt_needs_update) when the action completes.
+  persona.scratch.act_serves_need = persona.scratch.pending_need
+  persona.scratch.pending_need = None
+
+  # Resolve the spatial pipeline (sector → arena → object) — mirrors
+  # _determine_action. Lets V1 pick a sensible location for the need-action.
+  act_world = maze.access_tile(persona.scratch.curr_tile)["world"]
+  act_sector = generate_action_sector(inserted_act, persona, maze)
+  act_arena = generate_action_arena(inserted_act, persona, maze, act_world, act_sector)
+  act_address = f"{act_world}:{act_sector}:{act_arena}"
+  act_game_object = generate_action_game_object(inserted_act, act_address, persona, maze)
+  new_address = f"{act_world}:{act_sector}:{act_arena}:{act_game_object}"
+
+  act_pron = generate_action_pronunciatio(inserted_act, persona)
+  act_event = generate_action_event_triple(inserted_act, persona)
+  act_obj_desp = generate_act_obj_desc(act_game_object, inserted_act, persona)
+  act_obj_pron = generate_action_pronunciatio(act_obj_desp, persona)
+  act_obj_event = generate_act_obj_event_triple(act_game_object, act_obj_desp, persona)
+
+  # No chat/wait state for need-actions.
+  # Use a 4-hour rewrite window (vs chat/wait's auto-computed ~2h) so the
+  # LLM can clear redundant scheduled actions further into the day — e.g.
+  # an 11:30 hunger interrupt should also remove a noon lunch (within 2h)
+  # AND any 14:30 snack (just outside 2h, inside 4h). Capped at 23:59.
+  curr_hour = persona.scratch.curr_time.hour
+  end_hour_override = min(curr_hour + 4, 24)
+
+  # is_need_react=True signals to generate_new_decomp_schedule to skip V1's
+  # parent-wrapping logic so the inserted need-action stays at top-level
+  # rather than being nested as a sub-action of the prior activity.
+  _create_react(persona, inserted_act, inserted_act_dur,
+                new_address, act_event, None, None, None, None,
+                act_pron, act_obj_desp, act_obj_pron, act_obj_event,
+                end_hour_override=end_hour_override,
+                is_need_react=True)
+
+
+def plan(persona, maze, personas, new_day, retrieved):
   """
   Main cognitive function of the chain. It takes the retrieved memory and 
   perception, as well as the maze and the first day state to conduct both 
@@ -964,37 +1054,84 @@ def plan(persona, maze, personas, new_day, retrieved):
     _long_term_planning(persona, new_day)
 
   # PART 2: If the current action has expired, we want to create a new plan.
-  if persona.scratch.act_check_finished(): 
-    _determine_action(persona, maze)
+  if persona.scratch.act_check_finished():
+    # Phase 3 (V2 cognition port): appraise the just-completed incident before
+    # picking a new action. For chats, use the full transcript; otherwise the
+    # action description. persona.scratch.chat is still populated here — it is
+    # cleared later in the chat-state cleanup block below.
+    if persona.scratch.chatting_with and persona.scratch.chat:
+      incident = "".join(f"{row[0]}: {row[1]}\n" for row in persona.scratch.chat)
+    else:
+      incident = persona.scratch.act_description
+    run_cognition_update(persona, incident)
 
-  # PART 3: If you perceived an event that needs to be responded to (saw 
-  # another persona), and retrieved relevant information. 
-  # Step 1: Retrieved may have multiple events represented in it. The first 
-  #         job here is to determine which of the events we want to focus 
-  #         on for the persona. 
-  #         <focused_event> takes the form of a dictionary like this: 
-  #         dictionary {["curr_event"] = <ConceptNode>, 
-  #                     ["events"] = [<ConceptNode>, ...], 
+    # Phase 4 (V2 port): need satisfaction is updated inside
+    # run_cognition_update (mirrors V2's evaluate_and_adjust_needs). Clear
+    # act_serves_need ONLY when the action that just completed actually
+    # matches the queued need-action. If a chat or wait reaction
+    # intercepted the need-action, the queued food/rest/etc. is still
+    # waiting in the schedule — preserve act_serves_need so the next time
+    # _determine_action picks it up, the LLM gets the right context.
+    NEED_KEYWORDS = {
+      "hungry": "getting food",
+      "tired":  "resting",
+      "safe":   "returning home",
+      "social": "looking for someone to socialize",
+    }
+    if persona.scratch.act_serves_need:
+      keyword = NEED_KEYWORDS[persona.scratch.act_serves_need]
+      if keyword in (persona.scratch.act_description or ""):
+        persona.scratch.act_serves_need = None
+
+    # Phase 4 (V2 port): if a higher-priority need has fired, dispatch the
+    # need-react path (parallel to _chat_react / _wait_react). Otherwise
+    # consume the next scheduled action as normal.
+    if persona.scratch.pending_need:
+      _need_react(persona, maze)
+      need_react_fired = True
+    else:
+      _determine_action(persona, maze)
+      need_react_fired = False
+  else:
+    need_react_fired = False
+
+  # PART 3: If you perceived an event that needs to be responded to (saw
+  # another persona), and retrieved relevant information.
+  # Step 1: Retrieved may have multiple events represented in it. The first
+  #         job here is to determine which of the events we want to focus
+  #         on for the persona.
+  #         <focused_event> takes the form of a dictionary like this:
+  #         dictionary {["curr_event"] = <ConceptNode>,
+  #                     ["events"] = [<ConceptNode>, ...],
   #                     ["thoughts"] = [<ConceptNode>, ...]}
   focused_event = False
-  if retrieved.keys(): 
+  if retrieved.keys():
     focused_event = _choose_retrieved(persona, retrieved)
-  
+
   # Step 2: Once we choose an event, we need to determine whether the
   #         persona will take any actions for the perceived event. There are
-  #         three possible modes of reaction returned by _should_react. 
+  #         three possible modes of reaction returned by _should_react.
   #         a) "chat with {target_persona.name}"
   #         b) "react"
   #         c) False
-  if focused_event: 
+  #
+  # Phase 4 (V2 port): if _need_react just fired in PART 2, skip PART 3
+  # this tick. Both reaction paths call _create_react, which rewrites the
+  # ~2-4h schedule slice via an LLM call. Letting both fire in one tick
+  # means the second LLM rewrite sees the first's modifications without
+  # the original need-context, producing duplicate food entries and other
+  # inconsistencies. V2 design also treats physiological needs as
+  # higher-priority than perceived-event reactions; chat/wait can still
+  # fire on the next tick if conditions warrant.
+  if focused_event and not need_react_fired:
     reaction_mode = _should_react(persona, focused_event, personas)
-    if reaction_mode: 
-      # If we do want to chat, then we generate conversation 
+    if reaction_mode:
+      # If we do want to chat, then we generate conversation
       if reaction_mode[:9] == "chat with":
         _chat_react(maze, persona, focused_event, reaction_mode, personas)
-      elif reaction_mode[:4] == "wait": 
+      elif reaction_mode[:4] == "wait":
         _wait_react(persona, reaction_mode)
-      # elif reaction_mode == "do other things": 
+      # elif reaction_mode == "do other things":
       #   _chat_react(persona, focused_event, reaction_mode, personas)
 
   # Step 3: Chat-related state clean up. 

@@ -152,13 +152,52 @@ class Scratch:
     # scratch.planned_path.
     self.act_path_set = False
     # <planned_path> is a list of x y coordinate tuples (tiles) that describe
-    # the path the persona is to take to execute the <curr_action>. 
-    # The list does not include the persona's current tile, and includes the 
-    # destination tile. 
+    # the path the persona is to take to execute the <curr_action>.
+    # The list does not include the persona's current tile, and includes the
+    # destination tile.
     # e.g., [(50, 10), (49, 10), (48, 10), ...]
     self.planned_path = []
 
-    if check_if_file_exists(f_saved): 
+    # COGNITION (V2 port — Phase 1: passive observation only)
+    # 6-dim emotion intensities, 0-10 scale, default neutral baseline.
+    # Updated per-incident in Phase 3 (post-action / post-chat).
+    self.emotion = {
+      "sadness": 5, "joy": 5, "fear": 5,
+      "disgust": 5, "anger": 5, "surprise": 5,
+    }
+    # OCC qualitative tag — single word picked from 21-word vocabulary.
+    # Vocabulary: Joy, Distress, Resentment, Pity, Hope, Fear, Satisfaction,
+    # Relief, Disappointment, Pride, Admiration, Shame, Reproach, Liking,
+    # Disliking, Gratitude, Anger, Gratification, Remorse, Love, Hate.
+    self.emotion_types = "Relief"
+    # Topic-keyed attitude map. 0 = oppose, 10 = support.
+    # Populated lazily — empty until topics emerge.
+    self.attitudes = {}
+
+    # NEEDS (V2 port — Phase 2: per-tick decay, no LLM)
+    # Satisfaction levels in [0.0, 1.0]. 1.0 = fully satisfied.
+    # Decay rates ported from V2 NeedsBlock (alpha per hour ÷ 6 for 10-min tick).
+    self.hunger_satisfaction = 1.0   # alpha_H = 0.15/hr → 0.025/tick
+    self.energy_satisfaction = 1.0   # alpha_D = 0.08/hr → 0.0133/tick
+    self.safety_satisfaction = 1.0   # alpha_P = 0.05/hr → 0.0083/tick
+    self.social_satisfaction = 1.0   # alpha_C = 0.10/hr → 0.0167/tick
+
+    # NEED PRIORITY (V2 port — Phase 4: Maslow-style cascade)
+    # Thresholds at which each need fires. Below threshold = need active.
+    # Ported from cityagent/blocks/needs_block.py:164-169.
+    self.T_H = 0.2  # hunger threshold
+    self.T_D = 0.2  # energy threshold
+    self.T_P = 0.2  # safety threshold
+    self.T_C = 0.3  # social threshold
+    # Set by check_need_priority() when a higher-priority need fires while an
+    # action is in progress; act_check_finished() short-circuits on this so the
+    # planner picks a need-driven action next tick.
+    self.pending_need = None
+    # When a need-driven action is dispatched, this holds the need it serves
+    # so satisfaction can be restored on completion.
+    self.act_serves_need = None
+
+    if check_if_file_exists(f_saved):
       # If we have a bootstrap file, load that here. 
       scratch_load = json.load(open(f_saved))
 
@@ -233,6 +272,22 @@ class Scratch:
       self.act_path_set = scratch_load["act_path_set"]
       self.planned_path = scratch_load["planned_path"]
 
+      # COGNITION (V2 port — Phase 1)
+      # Use .get() so older baseline saves without these keys still load.
+      self.emotion = scratch_load.get("emotion", self.emotion)
+      self.emotion_types = scratch_load.get("emotion_types", self.emotion_types)
+      self.attitudes = scratch_load.get("attitudes", self.attitudes)
+
+      # NEEDS (V2 port — Phase 2)
+      self.hunger_satisfaction = scratch_load.get("hunger_satisfaction", self.hunger_satisfaction)
+      self.energy_satisfaction = scratch_load.get("energy_satisfaction", self.energy_satisfaction)
+      self.safety_satisfaction = scratch_load.get("safety_satisfaction", self.safety_satisfaction)
+      self.social_satisfaction = scratch_load.get("social_satisfaction", self.social_satisfaction)
+
+      # NEED PRIORITY (V2 port — Phase 4)
+      self.pending_need = scratch_load.get("pending_need", None)
+      self.act_serves_need = scratch_load.get("act_serves_need", None)
+
 
   def save(self, out_json):
     """
@@ -306,8 +361,23 @@ class Scratch:
     scratch["act_path_set"] = self.act_path_set
     scratch["planned_path"] = self.planned_path
 
+    # COGNITION (V2 port — Phase 1)
+    scratch["emotion"] = self.emotion
+    scratch["emotion_types"] = self.emotion_types
+    scratch["attitudes"] = self.attitudes
+
+    # NEEDS (V2 port — Phase 2)
+    scratch["hunger_satisfaction"] = self.hunger_satisfaction
+    scratch["energy_satisfaction"] = self.energy_satisfaction
+    scratch["safety_satisfaction"] = self.safety_satisfaction
+    scratch["social_satisfaction"] = self.social_satisfaction
+
+    # NEED PRIORITY (V2 port — Phase 4)
+    scratch["pending_need"] = self.pending_need
+    scratch["act_serves_need"] = self.act_serves_need
+
     with open(out_json, "w") as outfile:
-      json.dump(scratch, outfile, indent=2) 
+      json.dump(scratch, outfile, indent=2)
 
 
   def get_f_daily_schedule_index(self, advance=0):
@@ -340,9 +410,11 @@ class Scratch:
     for task, duration in self.f_daily_schedule_hourly_org: 
       x += duration
 
+    
     # We then calculate the current index based on that. 
     curr_index = 0
     elapsed = 0
+    # TODO - this seems really inefficient, maybe we can use a datastructure with direct indexing
     for task, duration in self.f_daily_schedule: 
       elapsed += duration
       if elapsed > today_min_elapsed: 
@@ -411,8 +483,66 @@ class Scratch:
     commonset += f"Lifestyle: {self.lifestyle}\n"
     commonset += f"Daily plan requirement: {self.daily_plan_req}\n"
     commonset += f"Current Date: {self.curr_time.strftime('%A %B %d')}\n"
+    # COGNITION (V2 port — Phase 1)
+    commonset += f"Current emotion intensities (0-10): {self._format_emotion()}\n"
+    commonset += f"Current emotional state: {self.emotion_types}\n"
+    if self.attitudes:
+      commonset += f"Current attitudes (0=oppose, 10=support): {self._format_attitudes()}\n"
     return commonset
 
+  def _format_emotion(self):
+    return ", ".join(f"{k}: {v}" for k, v in self.emotion.items())
+
+  def _format_attitudes(self):
+    return ", ".join(f"{k}: {v}" for k, v in self.attitudes.items())
+
+  def decay_needs(self):
+    # V2 alpha rates are per-hour; each V1 tick = 10 sim-seconds = 10/3600 hr.
+    self.hunger_satisfaction = max(0.0, self.hunger_satisfaction - 0.000417)
+    self.energy_satisfaction = max(0.0, self.energy_satisfaction - 0.000222)
+    self.safety_satisfaction = max(0.0, self.safety_satisfaction - 0.000139)
+    self.social_satisfaction = max(0.0, self.social_satisfaction - 0.000278)
+
+
+  def check_need_priority(self):
+    """V2 port (Phase 4): Maslow-style need priority cascade.
+
+    Mirrors cityagent/blocks/needs_block.py:determine_current_need.
+    Priority order: hungry > tired > safe > social > whatever.
+
+    - With NO active action (act_address empty): adopt whichever need is
+      below its threshold, in priority order.
+    - With an active action: only flag interruption if a STRICTLY HIGHER
+      priority need has crossed its threshold. Sets self.pending_need so
+      act_check_finished() returns True next, letting the planner pick a
+      need-driven action.
+    """
+    PRIORITY = ["hungry", "tired", "safe", "social", "whatever"]
+
+    if self.hunger_satisfaction <= self.T_H:
+      new_need = "hungry"
+    elif self.energy_satisfaction <= self.T_D:
+      new_need = "tired"
+    elif self.safety_satisfaction <= self.T_P:
+      new_need = "safe"
+    elif self.social_satisfaction <= self.T_C:
+      new_need = "social"
+    else:
+      new_need = "whatever"
+
+    if not self.act_address:
+      # No current action; flag pending_need so the planner picks a
+      # need-driven action when it next runs.
+      self.pending_need = new_need if new_need != "whatever" else None
+      return
+
+    # Active action: only interrupt for STRICTLY higher-priority needs.
+    # The "current need" baseline is whatever the active action is serving
+    # (or "whatever" for a routine scheduled action).
+    active_need = self.act_serves_need or "whatever"
+    if PRIORITY.index(new_need) < PRIORITY.index(active_need):
+      self.pending_need = new_need
+    # Otherwise leave pending_need alone.
 
   def get_str_name(self): 
     return self.name
@@ -541,10 +671,15 @@ class Scratch:
       Boolean [True]: Action has finished.
       Boolean [False]: Action has not finished and is still ongoing.
     """
-    if not self.act_address: 
+    if not self.act_address:
       return True
-      
-    if self.chatting_with: 
+
+    # Phase 4 (V2 port): higher-priority need has flagged this action for
+    # interruption; force completion so the planner switches actions next.
+    if self.pending_need:
+      return True
+
+    if self.chatting_with:
       end_time = self.chatting_end_time
     else: 
       x = self.act_start_time

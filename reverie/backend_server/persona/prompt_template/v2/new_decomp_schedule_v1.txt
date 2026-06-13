@@ -19,6 +19,16 @@ Variables:
 Here was !<INPUT 0>!'s originally planned schedule from !<INPUT 1>! to !<INPUT 2>!. 
 !<INPUT 3>!
 
-But !<INPUT 4>! unexpectedly ended up !<INPUT 5>! for !<INPUT 6>! minutes. Revise !<INPUT 7>!'s schedule from !<INPUT 8>! to !<INPUT 9>! accordingly (it has to end by !<INPUT 10>!). 
+But !<INPUT 4>! unexpectedly ended up !<INPUT 5>! for !<INPUT 6>! minutes. Revise !<INPUT 7>!'s schedule from !<INPUT 8>! to !<INPUT 9>! accordingly (it has to end by !<INPUT 10>!).
+
+IMPORTANT: if the unexpected event satisfies a physiological need, REMOVE all other scheduled actions of the same need-type from the revised window — the agent has already addressed that need and should NOT repeat it. Replace removed entries with productive non-redundant activities (work tasks, errands, preparation, leisure, etc.) so the time isn't wasted.
+- If the unexpected event involves eating/getting food → remove ALL meals (lunch break, eating, breakfast, dinner, snacks) within the window.
+- If the unexpected event involves sleeping/resting → remove ALL nap/rest/sleep entries within the window.
+- If the unexpected event involves returning home for safety → remove ALL "go home"/"return home" entries within the window.
+- If the unexpected event involves socializing → remove ALL chat/social-time entries within the window.
+For non-need events (chats, waits, etc.), keep the schedule structure intact and just shift around the inserted event.
+
+When you replace entries, each entry has the format "<parent activity> (<sub-action>)". The parent activity (before the parentheses) MUST coherently describe what the sub-action is doing. If the original parent (e.g., "taking a lunch break") no longer fits the new sub-action (e.g., "responding to customer inquiries"), update the parent to something coherent (e.g., "serving customers at the cafe counter") rather than keeping a stale label. Avoid tautological entries like "taking a break (taking a break)".
+
 The revised schedule:
 !<INPUT 11>!

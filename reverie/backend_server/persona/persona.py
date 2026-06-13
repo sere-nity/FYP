@@ -216,7 +216,15 @@ class Persona:
       new_day = "New day"
     self.scratch.curr_time = curr_time
 
-    # Main cognitive sequence begins here. 
+    # NEEDS (V2 port — Phase 2): decay satisfaction levels every tick.
+    self.scratch.decay_needs()
+
+    # NEED PRIORITY (V2 port — Phase 4): cascade satisfaction levels through
+    # the priority hierarchy (hungry > tired > safe > social). May set
+    # scratch.pending_need to interrupt the current action.
+    self.scratch.check_need_priority()
+
+    # Main cognitive sequence begins here.
     perceived = self.perceive(maze)
     retrieved = self.retrieve(perceived)
     plan = self.plan(maze, personas, new_day, retrieved)
