@@ -1,0 +1,32 @@
+decide_to_talk_v3.txt
+
+Variables:
+!<INPUT 0>! -- context
+!<INPUT 1>! -- current time
+!<INPUT 2>! -- init persona name
+!<INPUT 3>! -- target persona name
+!<INPUT 4>! -- last chatted time
+!<INPUT 5>! -- last chat about
+!<INPUT 6>! -- init persona description
+!<INPUT 7>! -- target persona description
+!<INPUT 8>! -- init persona name
+!<INPUT 9>! -- target persona name
+!<INPUT 10>! -- predicted target intention (V3; may be empty)
+
+<commentblockmarker>###</commentblockmarker>
+Task -- given context, determine whether the subject will initiate a conversation with another.
+Format:
+Context: []
+Question: []
+Reasoning: []
+Answer in "yes" or "no": []
+---
+Context: !<INPUT 0>!
+Right now, it is !<INPUT 1>!. !<INPUT 2>! and !<INPUT 3>! last chatted at !<INPUT 4>! about !<INPUT 5>!.
+!<INPUT 6>!
+!<INPUT 7>!
+!<INPUT 10>!
+
+Question: Would !<INPUT 8>! initiate a conversation with !<INPUT 9>!?
+
+Reasoning: Let's think step by step.

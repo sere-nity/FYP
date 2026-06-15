@@ -105,19 +105,30 @@ def agent_chat_v1(maze, init_persona, target_persona):
                       summarized_ideas[1])
 
 
-def generate_one_utterance(maze, init_persona, target_persona, retrieved, curr_chat): 
+def generate_one_utterance(maze, init_persona, target_persona, retrieved, curr_chat):
   # Chat version optimized for speed via batch generation
-  curr_context = (f"{init_persona.scratch.name} " + 
-              f"was {init_persona.scratch.act_description} " + 
-              f"when {init_persona.scratch.name} " + 
-              f"saw {target_persona.scratch.name} " + 
+  curr_context = (f"{init_persona.scratch.name} " +
+              f"was {init_persona.scratch.act_description} " +
+              f"when {init_persona.scratch.name} " +
+              f"saw {target_persona.scratch.name} " +
               f"in the middle of {target_persona.scratch.act_description}.\n")
   curr_context += (f"{init_persona.scratch.name} " +
               f"is initiating a conversation with " +
               f"{target_persona.scratch.name}.")
 
+  # V3 Chunk 4: speaker's predicted intention about listener (may be empty).
+  # When non-empty, the iterative_convo prompt can reference predictions
+  # and surface prediction-vs-reveal gaps mid-conversation.
+  try:
+    from persona.cognitive_modules.intention import format_target_prediction_for_decision
+    partner_prediction_str = format_target_prediction_for_decision(
+        init_persona, target_persona.scratch.name)
+  except Exception:
+    partner_prediction_str = ""
+
   print ("July 23 5")
-  x = run_gpt_generate_iterative_chat_utt(maze, init_persona, target_persona, retrieved, curr_context, curr_chat)[0]
+  x = run_gpt_generate_iterative_chat_utt(maze, init_persona, target_persona, retrieved, curr_context, curr_chat,
+                                          partner_prediction_str=partner_prediction_str)[0]
 
   print ("July 23 6")
 

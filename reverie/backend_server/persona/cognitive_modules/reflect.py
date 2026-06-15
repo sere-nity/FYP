@@ -88,15 +88,36 @@ def generate_poig_score(persona, event_type, description):
 
 
 
+def _partner_prediction_for_convo(persona):
+  """V3 Chunk 5.5: look up the persona's latest prediction (or corrected
+  belief) about their current chat partner. Used to inject prediction-vs-
+  reveal context into post-chat memo + planning_thought prompts.
+
+  Returns empty string if there's no partner or no prediction yet.
+  """
+  partner = getattr(persona.scratch, "chatting_with", None)
+  if not partner:
+    return ""
+  try:
+    from persona.cognitive_modules.intention import format_target_prediction_for_decision
+  except Exception:
+    return ""
+  return format_target_prediction_for_decision(persona, partner)
+
+
 def generate_planning_thought_on_convo(persona, all_utt):
   if debug: print ("GNS FUNCTION: <generate_planning_thought_on_convo>")
-  result = run_gpt_prompt_planning_thought_on_convo(persona, all_utt)
+  partner_prediction_str = _partner_prediction_for_convo(persona)
+  result = run_gpt_prompt_planning_thought_on_convo(
+      persona, all_utt, partner_prediction_str=partner_prediction_str)
   return result[0] if result is not None else ""
 
 
 def generate_memo_on_convo(persona, all_utt):
   if debug: print ("GNS FUNCTION: <generate_memo_on_convo>")
-  result = run_gpt_prompt_memo_on_convo(persona, all_utt)
+  partner_prediction_str = _partner_prediction_for_convo(persona)
+  result = run_gpt_prompt_memo_on_convo(
+      persona, all_utt, partner_prediction_str=partner_prediction_str)
   return result[0] if result is not None else ""
 
 

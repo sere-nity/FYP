@@ -15,6 +15,10 @@ from global_methods import *
 from persona.prompt_template.run_gpt_prompt import *
 from persona.cognitive_modules.retrieve import *
 from persona.cognitive_modules.converse import *
+from persona.cognitive_modules.intention import (
+    format_others_intentions_for_planning,
+    format_target_prediction_for_decision,
+)
 
 ##############################################################################
 # CHAPTER 2: Generate
@@ -91,24 +95,32 @@ def generate_hourly_schedule(persona, wake_up_hour):
   """
   if debug: print ("GNS FUNCTION: <generate_hourly_schedule>")
 
-  hour_str = ["00:00 AM", "01:00 AM", "02:00 AM", "03:00 AM", "04:00 AM", 
-              "05:00 AM", "06:00 AM", "07:00 AM", "08:00 AM", "09:00 AM", 
-              "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM", 
+  hour_str = ["00:00 AM", "01:00 AM", "02:00 AM", "03:00 AM", "04:00 AM",
+              "05:00 AM", "06:00 AM", "07:00 AM", "08:00 AM", "09:00 AM",
+              "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM",
               "03:00 PM", "04:00 PM", "05:00 PM", "06:00 PM", "07:00 PM",
               "08:00 PM", "09:00 PM", "10:00 PM", "11:00 PM"]
+
+  # V3 PORT (Chunk 2): compute ambient intention context once per planning
+  # call. The string is the same for every hour we generate, so we don't
+  # need to recompute it inside the loop. Empty when persona has no stored
+  # predictions about anyone yet.
+  others_intentions_str = format_others_intentions_for_planning(persona)
+
   n_m1_activity = []
   diversity_repeat_count = 3
-  for i in range(diversity_repeat_count): 
+  for i in range(diversity_repeat_count):
     n_m1_activity_set = set(n_m1_activity)
-    if len(n_m1_activity_set) < 5: 
+    if len(n_m1_activity_set) < 5:
       n_m1_activity = []
-      for count, curr_hour_str in enumerate(hour_str): 
-        if wake_up_hour > 0: 
+      for count, curr_hour_str in enumerate(hour_str):
+        if wake_up_hour > 0:
           n_m1_activity += ["sleeping"]
           wake_up_hour -= 1
-        else: 
+        else:
           result = run_gpt_prompt_generate_hourly_schedule(
-                          persona, curr_hour_str, n_m1_activity, hour_str)
+                          persona, curr_hour_str, n_m1_activity, hour_str,
+                          others_intentions_str=others_intentions_str)
           n_m1_activity += [result[0] if result is not None else "sleeping"]
   
   # Step 1. Compressing the hourly schedule to the following format: 
@@ -309,7 +321,10 @@ def generate_convo_summary(persona, convo):
 
 
 def generate_decide_to_talk(init_persona, target_persona, retrieved):
-  result = run_gpt_prompt_decide_to_talk(init_persona, target_persona, retrieved)
+  # V3 PORT (Chunk 3): inject perceiver's predicted intention for target.
+  pred_str = format_target_prediction_for_decision(init_persona, target_persona.scratch.name)
+  result = run_gpt_prompt_decide_to_talk(init_persona, target_persona, retrieved,
+                                         predicted_target_intention_str=pred_str)
   if debug: print ("GNS FUNCTION: <generate_decide_to_talk>")
   if result is None:
     return False
@@ -318,7 +333,10 @@ def generate_decide_to_talk(init_persona, target_persona, retrieved):
 
 def generate_decide_to_react(init_persona, target_persona, retrieved):
   if debug: print ("GNS FUNCTION: <generate_decide_to_react>")
-  result = run_gpt_prompt_decide_to_react(init_persona, target_persona, retrieved)
+  # V3 PORT (Chunk 3): inject perceiver's predicted intention for target.
+  pred_str = format_target_prediction_for_decision(init_persona, target_persona.scratch.name)
+  result = run_gpt_prompt_decide_to_react(init_persona, target_persona, retrieved,
+                                          predicted_target_intention_str=pred_str)
   return result[0] if result is not None else False
 
 
@@ -401,13 +419,20 @@ def generate_new_decomp_schedule(persona, inserted_act, inserted_act_dur,  start
                    + datetime.timedelta(hours=end_hour))
 
   if debug: print ("GNS FUNCTION: <generate_new_decomp_schedule>")
-  return run_gpt_prompt_new_decomp_schedule(persona, 
-                                            main_act_dur, 
-                                            truncated_act_dur, 
+
+  # V3 PORT (Chunk 2): inject latest intention predictions about other agents
+  # so the post-event schedule rewrite considers the persona's updated model
+  # of others, not just the conversation/wait that just ended.
+  others_intentions_str = format_others_intentions_for_planning(persona)
+
+  return run_gpt_prompt_new_decomp_schedule(persona,
+                                            main_act_dur,
+                                            truncated_act_dur,
                                             start_time_hour,
                                             end_time_hour,
                                             inserted_act,
-                                            inserted_act_dur)[0]
+                                            inserted_act_dur,
+                                            others_intentions_str=others_intentions_str)[0]
 
 
 ##############################################################################
@@ -796,19 +821,29 @@ def _should_react(persona, retrieved, personas):
   if "<waiting>" in persona.scratch.act_address: 
     return False
 
-  # Recall that retrieved takes the following form: 
-  # dictionary {["curr_event"] = <ConceptNode>, 
-  #             ["events"] = [<ConceptNode>, ...], 
+  # Recall that retrieved takes the following form:
+  # dictionary {["curr_event"] = <ConceptNode>,
+  #             ["events"] = [<ConceptNode>, ...],
   #             ["thoughts"] = [<ConceptNode>, ...]}
   curr_event = retrieved["curr_event"]
 
-  if ":" not in curr_event.subject: 
-    # this is a persona event. 
-    if lets_talk(persona, personas[curr_event.subject], retrieved):
+  if ":" not in curr_event.subject:
+    # this is a persona event.
+    target_persona = personas[curr_event.subject]
+
+    if lets_talk(persona, target_persona, retrieved):
       return f"chat with {curr_event.subject}"
-    react_mode = lets_react(persona, personas[curr_event.subject], 
-                            retrieved)
-    return react_mode
+    # V3 architecture: wait/continue pathway removed. The V1 reactive
+    # decision (lets_react / decide_to_react) was de facto unreachable
+    # under V1's token-budget quirk (max_tokens=20 in the reactive prompt
+    # truncated reasoning before "Answer: Option N" could appear, so the
+    # strict parser always fell through to fail_safe "3" — no reaction).
+    # V3 replaces that dead pathway with a single intention-aware chat
+    # gate above (decide_to_talk now sees predicted target intention),
+    # which is the load-bearing reactive decision under the prediction
+    # mechanism. The wait pathway never produced behaviour in V1 or V2
+    # baselines, so removing it preserves variant comparability.
+    return False
   return False
 
 
@@ -937,6 +972,85 @@ def _wait_react(persona, reaction_mode):
     act_pronunciatio, act_obj_description, act_obj_pronunciatio, act_obj_event)
 
 
+def _update_intention_predictions(persona, retrieved, personas):
+  """V3 PORT: for each unique persona-subject event in the retrieved dict,
+  run the V3 cognitive loop:
+    (1) resolve_observation — fill latest open prediction with observed act
+    (2) run_belief_correction — if there's something to correct, produce
+        a corrected belief that supersedes the prediction going forward
+    (3) predict_target_intention — write a new prediction entry, throttled
+        by MIN_PREDICTION_INTERVAL_TICKS to avoid excessive call rate
+
+  Ordering matters: correction fires BEFORE the new prediction so the
+  prediction prompt sees the corrected belief in history.
+
+  Throttle: predict_target_intention only fires if it's been at least
+  MIN_PREDICTION_INTERVAL_TICKS since the last prediction for this target.
+  resolve_observation + run_belief_correction always fire (cheap or
+  short-circuited if no open entry / no mismatch).
+  """
+  try:
+    from persona.cognitive_modules.intention import (
+        predict_target_intention,
+        resolve_observation,
+        run_belief_correction,
+        should_fire_belief_correction,
+        _current_step_int,
+        MIN_PREDICTION_INTERVAL_TICKS,
+    )
+  except Exception as exc:
+    print(f"[V3 import error] intention module: {exc}", flush=True)
+    return
+
+  current_step = _current_step_int(persona)
+  seen_targets = set()
+  for event_desc, event_dict in retrieved.items():
+    curr_event = event_dict.get("curr_event")
+    if curr_event is None:
+      continue
+    subject = curr_event.subject
+    if not subject or ":" in subject:
+      continue  # object event, not a persona
+    if subject in seen_targets:
+      continue
+    if subject not in personas:
+      continue
+    if subject == persona.scratch.name:
+      continue
+    seen_targets.add(subject)
+    target_persona = personas[subject]
+
+    # Phase 1: resolve any open prediction
+    resolved_entry = None
+    try:
+      resolved_entry = resolve_observation(persona, target_persona)
+    except Exception as exc:
+      print(f"[V3 resolve_observation error] {persona.scratch.name} -> "
+            f"{subject}: {exc}", flush=True)
+
+    # Phase 2: fire belief correction only if the target has moved on to a
+    # meaningfully different activity since we predicted (gate avoids
+    # spending an LLM call when the target is still mid-same-activity).
+    if resolved_entry is not None and should_fire_belief_correction(resolved_entry):
+      try:
+        run_belief_correction(persona, target_persona, resolved_entry)
+      except Exception as exc:
+        print(f"[V3 run_belief_correction error] {persona.scratch.name} -> "
+              f"{subject}: {exc}", flush=True)
+
+    # Phase 3: predict (throttled) — skip if last prediction is still fresh
+    last_entries = persona.scratch.intention_history.get(subject, [])
+    if last_entries:
+      last_step = last_entries[-1].get("step", 0)
+      if current_step - last_step < MIN_PREDICTION_INTERVAL_TICKS:
+        continue
+    try:
+      predict_target_intention(persona, target_persona)
+    except Exception as exc:
+      print(f"[V3 predict_target_intention error] {persona.scratch.name} -> "
+            f"{subject}: {exc}", flush=True)
+
+
 def plan(persona, maze, personas, new_day, retrieved): 
   """
   Main cognitive function of the chain. It takes the retrieved memory and 
@@ -967,17 +1081,26 @@ def plan(persona, maze, personas, new_day, retrieved):
   if persona.scratch.act_check_finished(): 
     _determine_action(persona, maze)
 
-  # PART 3: If you perceived an event that needs to be responded to (saw 
-  # another persona), and retrieved relevant information. 
-  # Step 1: Retrieved may have multiple events represented in it. The first 
-  #         job here is to determine which of the events we want to focus 
-  #         on for the persona. 
-  #         <focused_event> takes the form of a dictionary like this: 
-  #         dictionary {["curr_event"] = <ConceptNode>, 
-  #                     ["events"] = [<ConceptNode>, ...], 
+  # PART 3: If you perceived an event that needs to be responded to (saw
+  # another persona), and retrieved relevant information.
+  # Step 1: Retrieved may have multiple events represented in it. The first
+  #         job here is to determine which of the events we want to focus
+  #         on for the persona.
+  #         <focused_event> takes the form of a dictionary like this:
+  #         dictionary {["curr_event"] = <ConceptNode>,
+  #                     ["events"] = [<ConceptNode>, ...],
   #                     ["thoughts"] = [<ConceptNode>, ...]}
+  # V3 PORT (Chunk 1, refactored): predict intentions for every UNIQUE
+  # persona in the retrieved set, deduped by name. Decoupled from
+  # _should_react's filters (chatting/waiting/etc) so observations refresh
+  # predictions independently of whether the persona considers reacting.
+  # Smoke-test will measure prediction-call rate and intention_history
+  # coverage; if over-firing, switch to focal-only.
+  if retrieved.keys():
+    _update_intention_predictions(persona, retrieved, personas)
+
   focused_event = False
-  if retrieved.keys(): 
+  if retrieved.keys():
     focused_event = _choose_retrieved(persona, retrieved)
   
   # Step 2: Once we choose an event, we need to determine whether the
